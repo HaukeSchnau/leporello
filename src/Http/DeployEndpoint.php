@@ -16,6 +16,7 @@ use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Deploy\DeployToken;
 use Leporello\Deploy\Preflight;
+use Leporello\Doctor;
 use Leporello\Json;
 use Leporello\SiteFiles;
 
@@ -32,6 +33,7 @@ use Leporello\SiteFiles;
  * - `restore`, for a rollback past a step that cannot be reversed: `{"to": <format>}` puts the newest
  *   `storage/snapshots/<release>.zip` back that a release of that format reads, and keeps the
  *   Content it replaces in `storage/snapshots/<this release>.replaced.zip`.
+ * - `doctor`, after the first Deploy: the doctor check, which an admin runs in the panel later.
  *
  * Once a rollback has taken the Content below the live release's format, that release no longer
  * migrates it up itself (see Migrate::ROLLBACK_FILE).
@@ -50,7 +52,7 @@ final readonly class DeployEndpoint
     public function answer(Request $request): array
     {
         $action = substr($request->path, strlen(self::PREFIX));
-        if (!in_array($action, ['preflight', 'snapshot', 'migrate', 'restore'], true)) {
+        if (!in_array($action, ['preflight', 'snapshot', 'migrate', 'restore', 'doctor'], true)) {
             return self::json(404, ['error' => 'No such deploy step.']);
         }
         if ($request->method !== 'POST') {
@@ -66,6 +68,7 @@ final readonly class DeployEndpoint
             'snapshot' => self::json(200, ['snapshot' => $this->snapshot($release)]),
             'migrate' => $this->migrate($release, $request->body),
             'restore' => $this->restore($release, $request->body),
+            'doctor' => $this->doctor($release, $request),
         };
     }
 
@@ -135,6 +138,16 @@ final readonly class DeployEndpoint
         }
 
         return self::json(200, ['restored' => 'storage/snapshots/' . basename($snapshot), 'replaced' => "storage/snapshots/$release.replaced.zip"] + $answer);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function doctor(string $release, Request $request): array
+    {
+        if (!$this->isLive()) {
+            return self::json(409, ['error' => "Release $release is not live, so it does not check the host."]);
+        }
+
+        return self::json(200, Doctor::run($this->site, $request));
     }
 
     /**

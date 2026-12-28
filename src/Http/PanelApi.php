@@ -234,8 +234,7 @@ final readonly class PanelApi
             ['GET', 'editors'] => $read(fn (): array => self::json(200, ['editors' => (object) EditorModules::of($this->site)->urls()])),
             ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
-            // The first run comes from the first Deploy, before the first admin has a second factor
-            // to enrol: it only probes the host. Every later run needs a finished login.
+            // The first run only probes the host, so it needs no second factor. Every later run needs a finished login.
             ['POST', 'doctor'] => $this->withSession(
                 $request,
                 write: true,

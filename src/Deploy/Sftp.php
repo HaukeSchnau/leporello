@@ -6,15 +6,14 @@ namespace Leporello\Deploy;
 
 /**
  * A webspace's docroot over SFTP, through OpenSSH's `sftp` in batch mode, so a host needs nothing
- * but an SFTP account. Each run() is one session that starts in the docroot and stops at the first
- * command that fails, unless the command starts with `-`.
+ * but an SFTP account. Each run() is one session that starts in the docroot.
  *
  * The credentials come from files CI hands over, never from the command line or the environment's
  * values: `LEPORELLO_SFTP_KEY_FILE` or `LEPORELLO_SFTP_PASSWORD_FILE`, and the server's host key in
  * `LEPORELLO_SFTP_KNOWN_HOSTS_FILE`, which ssh checks strictly. A password reaches ssh through
  * `SSH_ASKPASS`, a script that reads its file, so it is in no process's arguments or environment.
  */
-final readonly class Sftp
+final readonly class Sftp implements Docroot
 {
     /**
      * @param list<string> $command `sftp` with its options
@@ -70,6 +69,11 @@ final readonly class Sftp
         return new self(['sftp', ...$options], "{$parts['user']}@{$parts['host']}", $env, $root);
     }
 
+    public function run(array $commands): void
+    {
+        $this->session(array_map(static fn (array $command): string => implode(' ', [$command[0], ...array_map(self::quote(...), array_slice($command, 1))]), $commands));
+    }
+
     /**
      * Runs $commands in one session in the docroot.
      *
@@ -77,7 +81,7 @@ final readonly class Sftp
      * @return string what sftp printed, each command echoed on a line of its own after `sftp> `
      * @throws DeployError when a command without a leading `-` failed, or the session did not start
      */
-    public function run(array $commands): string
+    private function session(array $commands): string
     {
         // Files, not pipes: sftp prints each command it gets, and a pipe holds 64 KB, or 8 KB for a user with
         // many of them open. Deleting a release takes a command for each file, so sftp would wait for us to
@@ -101,15 +105,9 @@ final readonly class Sftp
         return $stdout;
     }
 
-    /**
-     * The entries of each folder, without `.` and `..`, sorted.
-     *
-     * @param list<string> $folders paths below the docroot, `.` for the docroot
-     * @return array<string, list<string>|null> by folder, null where it does not exist
-     */
     public function list(array $folders): array
     {
-        $stdout = $this->run(array_map(static fn (string $folder): string => '-ls -1a ' . self::quote($folder), $folders));
+        $stdout = $this->session(array_map(static fn (string $folder): string => '-ls -1a ' . self::quote($folder), $folders));
         $listed = array_fill_keys($folders, null);
         $at = -1;
         foreach (explode("\n", $stdout) as $line) {
@@ -140,7 +138,7 @@ final readonly class Sftp
      * A path as one argument of an sftp command: every character but letters, digits and `._/-`
      * escaped with a backslash, which also keeps a glob character literal.
      */
-    public static function quote(string $path): string
+    private static function quote(string $path): string
     {
         return (string) preg_replace('~[^A-Za-z0-9._/-]~', '\\\\$0', $path);
     }
