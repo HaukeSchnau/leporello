@@ -28,6 +28,7 @@ import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
 import { draftAge, opened } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
+import { Papierkorb } from "./Papierkorb.tsx"
 import { Library } from "./Library.ts"
 import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
 import { Rail, Tabs } from "./Rail.tsx"
@@ -45,6 +46,8 @@ import { labelAt, LanguageSwitch } from "./Uebersetzung.tsx"
 import { UploadsLeft, UploadSign, useComing } from "./UploadList.tsx"
 import { Unbroken } from "./Unbroken.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
+import { Verlauf, VerlaufButton } from "./Verlauf.tsx"
+import { Versions } from "./Versions.ts"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
@@ -101,6 +104,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = session.account.role === "admin"
   const open = useAtomValue(Editor.openAtom)
+  const verlauf = useAtomValue(Versions.shownAtom)
   const narrow = useNarrow()
   const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
   const siteName = useSiteName(pages)
@@ -136,6 +140,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
     else void controller.open(page)
     if (page !== null) opened(session.account.id, page)
     registry.set(Schedule.planningAtom, false)
+    registry.set(Versions.shownAtom, false)
     // The lists show each draft's age. Refreshing them on the way between Pages, never while one is
     // edited, keeps a drag in the Formular from being re-rendered away. The login brought them just now.
     if (!isFresh.current) void Panel.refreshPages(registry)
@@ -194,6 +199,8 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         return <Vorschlag key={route.id} id={route.id} session={session} dump={dump} pages={pages} />
       case "access":
         return <Zugang session={session} logout={narrow ? logout : null} />
+      case "trash":
+        return <Papierkorb session={session} />
       case "password":
         return <ChangePassword session={session} />
       case "security":
@@ -260,7 +267,9 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
             {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={session.csrf} />}
             {open.kind === "editing" &&
-              (open.media === null ? (
+              (verlauf ? (
+                <Verlauf key={open.page} editing={open} controller={controller} />
+              ) : open.media === null ? (
                 <Workspace key={open.page} editing={open} controller={controller} title={title} summary={summary} pages={pages} dump={dump} csrf={session.csrf} />
               ) : (
                 <MediaWorkspace key={open.page} editing={open} controller={controller} />
@@ -375,6 +384,7 @@ function Status({ controller, title, page, editing }: { readonly controller: Edi
             Schritt zurück
           </button>
         )}
+        <VerlaufButton editing={editing} />
         <PlanButton disabled={count === 0 || hasProblems || moved.length > 0} />
         <button className="btn-pub" type="button" onClick={() => void controller.publish().then(showWhyNot)} disabled={count === 0 || hasProblems || moved.length > 0}>
           Veröffentlichen
@@ -414,7 +424,7 @@ function MovedConflict({ editing, controller, context }: { readonly editing: Edi
       // A value that moves again asks again: a choice is made against what is shown.
       key={JSON.stringify(editing.moved)}
       heading="Inzwischen online geändert"
-      intro="Jemand hat diese Felder veröffentlicht, nachdem du angefangen hast. Bevor du veröffentlichst: Welche Fassung soll gelten?"
+      intro={`${editing.movedBy ?? "Jemand"} hat hier etwas veröffentlicht, nachdem du angefangen hast. Bevor du veröffentlichst: Welche Fassung soll gelten?`}
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
       mine={{ label: "Dein Entwurf", cta: "Meine Fassung behalten" }}

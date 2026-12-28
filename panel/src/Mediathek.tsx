@@ -210,7 +210,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
       {props.deleting ? (
         <div className="page-set">
           <p className="deleting" role="status">
-            Diese Datei wird gelöscht, sobald du veröffentlichst.
+            Diese Datei wird gelöscht, sobald du veröffentlichst. Danach liegt sie im Papierkorb.
           </p>
           <button className="btn-sm" type="button" onClick={controller.keepPage}>
             Datei behalten

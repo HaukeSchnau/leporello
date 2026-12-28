@@ -22,7 +22,7 @@ type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung der Datei" }
 
 /** A Field change in a person's words, such as "Abschnitt 1: Titelbild, Überschrift". */
-const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {
+export const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {
   if (change.page !== undefined) {
     const file = files.find((candidate) => candidate.id === change.page)
     const name = file === undefined ? "" : ` „${Link.fileName(file)}“`

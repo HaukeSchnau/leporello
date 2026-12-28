@@ -51,6 +51,7 @@ export const make = (loaded: Loaded): Nav => {
     ],
     foot: [
       { key: "$website", label: "Website ansehen", href: "/", icon: "website", outside: true },
+      { key: "$trash", label: "Papierkorb", href: "#/papierkorb", icon: "trash" },
       { key: "$access", label: loaded.session.account.role === "admin" ? "Team und Zugang" : "Dein Zugang", href: "#/zugang", icon: "people" },
     ],
   }
@@ -75,6 +76,8 @@ export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, n
       return type !== null && Kind.of(type) === "pdf" ? "$documents" : "$photos"
     case "submissions":
       return "$inbox"
+    case "trash":
+      return "$trash"
     case "access":
     case "accounts":
     case "server":

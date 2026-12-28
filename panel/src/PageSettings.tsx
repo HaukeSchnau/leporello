@@ -71,7 +71,7 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
   return (
     <section className="page-set" aria-label="Seite">
       <p className="deleting" role="status">
-        Diese Seite wird gelöscht, sobald du veröffentlichst. Ihre Adressen antworten danach mit „Gibt es nicht mehr“.
+        Diese Seite wird gelöscht, sobald du veröffentlichst. Danach liegt sie im Papierkorb.
       </p>
       {only.length > 0 && (
         <fieldset className="del-files">

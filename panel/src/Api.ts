@@ -30,6 +30,8 @@ const ChangeSet = Schema.Struct({
   days: Schema.NullOr(Schema.Number),
   changes: Schema.Array(Change),
   moved: Schema.Array(Moved),
+  /** Who changed the record since, by name, where the server knows. */
+  movedBy: Schema.NullOr(Schema.String),
 })
 export interface ChangeSet extends Schema.Schema.Type<typeof ChangeSet> {}
 
@@ -963,6 +965,79 @@ export const revokeAssistantToken = (options: { readonly csrf: string; readonly 
   send("DELETE", `accounts/${options.account}/tokens/${options.id}`, { csrf: options.csrf }).pipe(
     Effect.flatMap(tokenBody),
     Effect.map((answer) => answer.token),
+  )
+
+const Who = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })
+
+const HistoryEntry = Schema.Struct({ seq: Schema.Number, who: Schema.NullOr(Who), at: Schema.NullOr(Schema.String), what: Schema.String })
+/** A version of a record: who made it, when, and what they changed. The oldest may have nobody and no time, when the record was there before its history. */
+export interface HistoryEntry extends Schema.Schema.Type<typeof HistoryEntry> {}
+
+const Versions = Schema.Struct({ versions: Schema.Array(HistoryEntry), more: Schema.Boolean, newest: Schema.NullOr(Schema.Number) })
+
+/** The versions of a Page or file, the newest first, 30 at a time: those before the entry `before`. */
+export const versions = (record: string, before?: number) => send("GET", `${at(record)}/history${before === undefined ? "" : `?before=${before}`}`).pipe(Effect.flatMap(decode(Versions)))
+
+const PageVersion = Schema.Struct({
+  page: Page.fields.page,
+  /** What it mentions that is deleted by now, and whether that lies in the trash. */
+  gone: Schema.Array(Schema.Struct({ record: Schema.String, title: Schema.NullOr(Schema.String), trash: Schema.Boolean })),
+  /** Whether its address or its visibility was another one than now. */
+  address: Schema.Boolean,
+  status: Schema.Boolean,
+})
+const FileVersion = Schema.Struct({
+  record: MediaRecord,
+  /** Whether its bytes are still there. */
+  kept: Schema.Boolean,
+  url: Schema.optionalKey(Schema.String),
+})
+/** What a record held in one version. */
+export type RecordVersion = ({ readonly kind: "page" } & typeof PageVersion.Type) | ({ readonly kind: "media" } & typeof FileVersion.Type)
+
+export const version = (record: string, seq: number): Effect.Effect<RecordVersion, Unauthorized | Stale | Conflicted | Invalid | Refused | Offline> => {
+  const answer = send("GET", `${at(record)}/history/${seq}`)
+  return record.startsWith("md_")
+    ? answer.pipe(Effect.flatMap(decode(FileVersion)), Effect.map((version) => ({ kind: "media", ...version }) as const))
+    : answer.pipe(Effect.flatMap(decode(PageVersion)), Effect.map((version) => ({ kind: "page", ...version }) as const))
+}
+
+/** Where the Site renders the Page as it was in a version. */
+export const versionUrl = (page: string, seq: number, lang: string | null) => `/panel/api/pages/${page}/history/${seq}/preview${lang === null ? "" : `?lang=${lang}`}`
+
+const Deleted = Schema.Struct({
+  record: Schema.String,
+  kind: Schema.String,
+  title: Schema.String,
+  who: Who,
+  at: Schema.String,
+  path: Schema.optionalKey(Schema.String),
+  /** How many deleted Pages lay below it. */
+  below: Schema.optionalKey(Schema.Number),
+  thumbnail: Schema.NullOr(Schema.String),
+})
+/** A deleted Page or file. */
+export interface Deleted extends Schema.Schema.Type<typeof Deleted> {}
+
+export const trash = send("GET", "trash").pipe(
+  Effect.flatMap(decode(Schema.Struct({ trash: Schema.Array(Deleted) }))),
+  Effect.map((answer) => answer.trash),
+)
+
+const Offer = Schema.Struct({ way: Schema.Literals(["above", "moved", "top", "address", "draft"]), name: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String) })
+export interface Offer extends Schema.Schema.Type<typeof Offer> {}
+
+const Back = Schema.Struct({ result: Schema.Literals(["live", "draft"]), record: Schema.String, status: Schema.NullOr(Schema.String), gone: Schema.Number, count: Schema.Number })
+const Cannot = Schema.Struct({ error: Schema.String, code: Schema.String, offers: Schema.Array(Offer) })
+/** What became of bringing something back: it is there, or why not and what works instead. */
+export type BroughtBack = typeof Back.Type | ({ readonly result: "cannot" } & typeof Cannot.Type)
+
+/** Brings a deleted Page or file back: as it was, or in a way the server offered, and for a Page with those below it. */
+export const bringBack = (options: { readonly csrf: string; readonly record: string; readonly way?: Offer["way"]; readonly below?: boolean }) =>
+  send("POST", `trash/${options.record}`, { csrf: options.csrf, body: { ...(options.way === undefined ? {} : { way: options.way }), below: options.below ?? false } }).pipe(
+    Effect.flatMap((answer) =>
+      answer.status === 409 && Schema.is(Cannot)(answer.body) ? Effect.succeed<BroughtBack>({ result: "cannot", ...answer.body }) : decode(Back)(answer).pipe(Effect.map((back): BroughtBack => back)),
+    ),
   )
 
 export * as Api from "./Api.ts"

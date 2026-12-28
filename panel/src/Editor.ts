@@ -16,6 +16,7 @@ import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
 import { Uploads } from "./Uploads.ts"
 import { ValueShape } from "./ValueShape.ts"
+import { Versions } from "./Versions.ts"
 
 // The open record, a Page or a media file: its Fields, the draft, and what the server refused. One
 // atom per Field path reads and writes its value, so typing re-renders only that Field, inside a list
@@ -65,6 +66,8 @@ export interface Editing {
   readonly refused: Readonly<Record<string, Refusal>>
   /** The Fields of the draft a colleague changed on the live Site since they entered it. */
   readonly moved: ReadonlyArray<Api.Moved>
+  /** Who did, by name, where the server knows. */
+  readonly movedBy: string | null
   /** Whole days since the draft was last saved, or null without a draft. */
   readonly days: number | null
   /** A "Rückgängig" that conflicted, which waits for the editor to resolve it. */
@@ -900,6 +903,7 @@ export const make = (options: {
         languages,
         refused: {},
         moved: changeSet?.moved ?? [],
+        movedBy: changeSet?.movedBy ?? null,
         days: changeSet?.days ?? null,
         revert: detail.revert,
         outcome: null,
@@ -972,6 +976,7 @@ export const make = (options: {
         languages,
         refused: {},
         moved: changeSet?.moved ?? [],
+        movedBy: changeSet?.movedBy ?? null,
         days: changeSet?.days ?? null,
         revert,
         outcome: null,
@@ -999,6 +1004,7 @@ export const make = (options: {
         ...editing,
         draft: Draft.saved(editing.draft, changeSet, sent),
         moved: changeSet?.moved ?? [],
+        movedBy: changeSet?.movedBy ?? null,
         days: changeSet?.days ?? null,
         translations: translations ?? {},
       })),
@@ -1211,7 +1217,7 @@ export const make = (options: {
     }
     const { changeSet, translations } = result.success
     const moved = changeSet?.moved ?? []
-    registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, days: changeSet?.days ?? editing.days, translations: translations ?? {} })))
+    registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, movedBy: changeSet?.movedBy ?? null, days: changeSet?.days ?? editing.days, translations: translations ?? {} })))
     return moved
   }
 
@@ -1274,7 +1280,7 @@ export const make = (options: {
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
       gone(
         here(),
-        target.media === null ? "Die Seite ist gelöscht. Ihre alten Adressen antworten jetzt mit „Gibt es nicht mehr“." : "Die Datei ist aus der Mediathek gelöscht.",
+        target.media === null ? "Die Seite ist gelöscht. Sie liegt im Papierkorb." : "Die Datei ist gelöscht. Sie liegt im Papierkorb.",
         target.page,
       )
       return registry.set(goneAtom, { page: target.page, id: result.success })
@@ -1296,8 +1302,8 @@ export const make = (options: {
       case "Api.Stale":
         return reloadAfterStale(target.page)
       case "Api.Conflicted": {
-        const moved = result.failure.changeSet?.moved ?? []
-        return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
+        const { moved, movedBy } = result.failure.changeSet ?? { moved: [], movedBy: null }
+        return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, movedBy })))
       }
       case "Api.Unauthorized":
         return unauthorized(result.failure)
@@ -1386,6 +1392,7 @@ export const make = (options: {
           ...editing,
           draft: Draft.saved(Draft.resolved(kept ? keep(editing.draft) : editing.draft, rebased), changeSet),
           moved: changeSet?.moved ?? [],
+          movedBy: changeSet?.movedBy ?? null,
           days: changeSet?.days ?? null,
           translations: translations ?? {},
         })),
@@ -1400,8 +1407,8 @@ export const make = (options: {
       case "Api.Unauthorized":
         return unauthorized(result.failure)
       case "Api.Conflicted": {
-        const moved = result.failure.changeSet?.moved ?? []
-        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
+        const { moved, movedBy } = result.failure.changeSet ?? { moved: [], movedBy: null }
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, movedBy })))
         return registry.set(noticeAtom, MOVED_AGAIN)
       }
       case "Api.Invalid":
@@ -1616,6 +1623,16 @@ export const make = (options: {
     void flush()
   }
 
+  /** Puts what a version of the open record held into the draft, as one undo step, and says what of it could not come. */
+  const bringBack = (version: Api.RecordVersion, said: (lost: ReadonlyArray<string>) => string) => {
+    const shown = current()
+    if (shown === undefined) return
+    const { draft, lost } = Versions.broughtBack(shown, version)
+    registry.set(openAtom, { ...shown, draft, refused: {} })
+    registry.set(noticeAtom, said(lost))
+    void flush()
+  }
+
   /** Makes a version of the open file current at the next Publish, as one undo step. */
   const useVersion = (version: Api.Version) => {
     registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $file: version })))
@@ -1815,6 +1832,7 @@ export const make = (options: {
     deleteWithPage,
     deleteMedia,
     useVersion,
+    bringBack,
     keepPage,
     discard,
     start,

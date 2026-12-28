@@ -28,6 +28,7 @@ export type Route =
   | { readonly kind: "security" }
   | { readonly kind: "scheduled" }
   | { readonly kind: "assistants" }
+  | { readonly kind: "trash" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
 const area = /^#\/(bereich|neu)\/([a-z][a-z0-9-]*)$/
@@ -83,6 +84,8 @@ export const parse = (hash: string): Route => {
       return { kind: "scheduled" }
     case "#/anmeldung":
       return { kind: "security" }
+    case "#/papierkorb":
+      return { kind: "trash" }
     case "#/assistenten":
       return { kind: "assistants" }
     default:
