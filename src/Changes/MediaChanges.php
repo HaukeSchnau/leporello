@@ -110,6 +110,16 @@ final readonly class MediaChanges
     }
 
     /**
+     * $file with $changes of the log applied or undone in memory.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function replayed(MediaFile $file, array $changes): MediaFile
+    {
+        return $this->applied($file, $this->byFile($changes)[$file->id] ?? []);
+    }
+
+    /**
      * Every `before` against the library.
      *
      * @param list<FieldChange> $changes only those on media files

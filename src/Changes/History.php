@@ -1,0 +1,315 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Page;
+use Leporello\Content\Pages;
+use Leporello\ContentError;
+use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
+use Leporello\SiteFiles;
+
+/**
+ * The Change log by record: which entries changed a Page or a media file, what the record held after each,
+ * and which records are deleted.
+ *
+ * `storage/state/history.json` holds the entries of each record by seq, so nobody waits for the whole log. It is
+ * derived from the log and holds no value of any Field, so whoever reads it needs no Site lock: two that bring
+ * it up at once write the same, and a `redact` leaves nothing in it. What a record held comes from the
+ * log each time, backwards from the record as it is now: each entry since gives its `before` back.
+ *
+ * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>}
+ */
+final class History
+{
+    /** The version of a record from before its oldest entry, when that did not create it: what a hand-built Site started with, or what is left after pruning. */
+    public const int START = 0;
+
+    private readonly ChangeLog $log;
+    private readonly AtomicFiles $files;
+    private readonly Pages $pages;
+    private readonly Library $library;
+    private readonly string $file;
+
+    /** @var Index|null */
+    private ?array $index = null;
+
+    public function __construct(private readonly SiteFiles $site, private readonly Publish $publish)
+    {
+        $this->files = new AtomicFiles("$site->content/.changes/tmp");
+        $this->log = new ChangeLog("$site->content/.changes/log", $this->files);
+        $this->pages = new Pages($site->content, $this->files);
+        $this->library = Library::of($site);
+        $this->file = $site->storagePath('state') . '/history.json';
+    }
+
+    /** @return list<int> the entries that changed $record, the newest first, without content format steps */
+    public function of(string $record): array
+    {
+        return array_reverse($this->index()['records'][$record] ?? []);
+    }
+
+    /** @return array<string, int> each Page and media file that is deleted, with the entry that did it, the last one deleted first */
+    public function deleted(): array
+    {
+        $deleted = $this->index()['deleted'];
+        arsort($deleted);
+
+        return $deleted;
+    }
+
+    public function set(int $seq): ?ChangeSet
+    {
+        return $this->log->changeSet($seq);
+    }
+
+    /** Whether the oldest entry of $record leaves open what was there before it, so that this is a version too. */
+    public function hasStart(string $record): bool
+    {
+        $seqs = $this->index()['records'][$record] ?? [];
+        foreach ($seqs === [] ? [] : $this->set($seqs[0])->changes ?? [] as $change) {
+            if ($change->page === $record && in_array($change->field, ['$page', '$media'], true)) {
+                return $change->before !== null;
+            }
+        }
+
+        return $seqs !== [];
+    }
+
+    /**
+     * The Page after the entry $seq, at the format the Site is at, and its path. For a deleted one, $seq is an
+     * entry from before that.
+     *
+     * @return ?array{Page, string} null when the Page was not there, or its log says no more what it held
+     */
+    public function page(string $record, int $seq): ?array
+    {
+        $live = $this->pages->pathOf($record);
+        [$page, $path] = $live === null ? [null, null] : [$this->pages->get($record), $live];
+        $returned = [];
+        foreach ($this->since($record, $seq) as $set) {
+            $fields = [];
+            foreach ($set->changes as $change) {
+                if ($change->page !== $record) {
+                    continue;
+                }
+                if ($change->field === '$path') {
+                    $path = is_string($change->before) ? $change->before : null;
+                } elseif ($change->field === '$page') {
+                    $page = $change->before === null ? null : Page::fromDecoded($change->before, "$record \$page");
+                } else {
+                    $fields[] = $change->inverse();
+                    if ($change->after === null && preg_match('~\A([^/]+)/se_[^/]+\z~', $change->field, $stack) === 1) {
+                        $returned[$stack[1]] = true;
+                    }
+                }
+            }
+            $page = $page === null ? null : $this->publish->replayed($page, $fields);
+        }
+
+        foreach (array_keys($returned) as $field) {
+            $order = $page === null ? null : $this->orderAt($record, (string) $field, $seq);
+            $page = $page === null || $order === null ? $page : $this->publish->replayed($page, [new FieldChange($record, "$field/\$order", null, null, $order)]);
+        }
+
+        return $page === null || $path === null ? null : [$this->atFormatNow($page, $path, $seq), $path];
+    }
+
+    public function media(string $record, int $seq): ?MediaFile
+    {
+        $file = $this->library->get($record);
+        foreach ($this->since($record, $seq) as $set) {
+            $changes = [];
+            foreach ($set->changes as $change) {
+                if ($change->page === $record && $change->field === '$media') {
+                    $file = $change->before === null ? null : MediaFile::fromDecoded($change->before, "$record \$media");
+                } elseif ($change->page === $record) {
+                    $changes[] = $change->inverse();
+                }
+            }
+            $file = $file === null ? null : $this->publish->media()->replayed($file, $changes);
+        }
+
+        return $file;
+    }
+
+    /** The record of a deleted file as it was, while its bytes are kept. */
+    public function deletedMedia(string $record): ?MediaFile
+    {
+        $seq = $this->index()['deleted'][$record] ?? null;
+        $file = $seq === null ? null : $this->media($record, $seq - 1);
+
+        return $file !== null && $this->library->has($record, $file->file()) ? $file : null;
+    }
+
+    /**
+     * The entries on $record after $seq, content format steps included, the newest first.
+     *
+     * @return \Generator<ChangeSet>
+     */
+    private function since(string $record, int $seq): \Generator
+    {
+        $index = $this->index();
+        $seqs = [...$index['records'][$record] ?? [], ...$index['steps']];
+        rsort($seqs);
+        foreach ($seqs as $at) {
+            $set = $at > $seq ? $this->set($at) : null;
+            if ($set !== null) {
+                yield $set;
+            }
+        }
+    }
+
+    /**
+     * The order of the Sections in $field after the entry $seq. An entry that removes a Section doesn't say where it
+     * stood, so undoing it alone would put the Section last. The nearest entry before that says the whole order
+     * does, with what came and went since.
+     *
+     * @return ?list<string> null when no entry says it
+     */
+    private function orderAt(string $record, string $field, int $seq): ?array
+    {
+        $order = null;
+        $later = [];
+        foreach ($this->of($record) as $at) {
+            $set = $at > $seq ? null : $this->set($at);
+            foreach ($set->changes ?? [] as $change) {
+                if ($change->page === $record && $change->lang === null) {
+                    $whole = match ($change->field) {
+                        '$page' => $change->after instanceof \stdClass && $change->after->fields instanceof \stdClass ? $change->after->fields->{$field} ?? null : null,
+                        $field => $change->after,
+                        default => null,
+                    };
+                    $order ??= $change->field === "$field/\$order" ? $change->after : (is_array($whole) ? array_column($whole, 'id') : null);
+                }
+            }
+            if ($order !== null) {
+                break;
+            }
+            $later[] = $set;
+        }
+        if (!is_array($order)) {
+            return null;
+        }
+        $order = array_values(array_filter($order, is_string(...)));
+        foreach (array_reverse($later) as $set) {
+            foreach ($set->changes ?? [] as $change) {
+                if ($change->page === $record && preg_match('~\A' . preg_quote($field, '~') . '/(se_[^/]+)\z~', $change->field, $section) === 1) {
+                    $order = array_values(array_diff($order, [$section[1]]));
+                    if ($change->after !== null) {
+                        $order[] = $section[1];
+                    }
+                }
+            }
+        }
+
+        return $order;
+    }
+
+    /** A Page from before content format steps, taken through each of them. A step down and the step up after it cancel out. */
+    private function atFormatNow(Page $page, string $path, int $seq): Page
+    {
+        $steps = [];
+        foreach ($this->index()['steps'] as $at) {
+            $step = $at > $seq ? $this->set($at) : null;
+            $to = $step?->migratesTo();
+            if ($step === null || $to === null) {
+                continue;
+            }
+            $last = end($steps);
+            if ($last !== false && [$last[1], $last[2]] === [$to, $step->format]) {
+                array_pop($steps);
+            } else {
+                $steps[] = [$step, $step->format, $to];
+            }
+        }
+        if ($steps === []) {
+            return $page;
+        }
+        $set = ChangeSet::bySync('cs_history', $page->format, [new FieldChange($page->id, '$page', null, null, Pages::json($page)), new FieldChange($page->id, '$path', null, null, $path)]);
+        foreach ($steps as [$step, $from, $to]) {
+            $set = Migrations::shipped()->step($from, $to)->rewritten($set, $step) ?? throw new ContentError("The step to format $to has no place for $page->id.");
+        }
+
+        return Page::fromDecoded($set->changes[0]->after, "$page->id \$page");
+    }
+
+    /** @return Index brought up to the log's head */
+    private function index(): array
+    {
+        if ($this->index !== null) {
+            return $this->index;
+        }
+        $head = $this->log->head();
+        $oldest = $this->log->oldest();
+        $index = $this->stored($head, $oldest);
+        $fresh = $index === null;
+        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => []];
+        for ($seq = $index['seq'] + 1; $seq <= $head; $seq++) {
+            $set = $this->log->changeSet($seq);
+            if ($set === null) {
+                break;
+            }
+            $index = self::with($index, $seq, $set);
+            $fresh = true;
+        }
+        if ($oldest > 1) {
+            // Pruning took the entries before.
+            $kept = static fn (int $seq): bool => $seq >= $oldest;
+            $index['records'] = array_filter(array_map(static fn (array $seqs): array => array_values(array_filter($seqs, $kept)), $index['records']), static fn (array $seqs): bool => $seqs !== []);
+            $index['deleted'] = array_filter($index['deleted'], $kept);
+            $index['steps'] = array_values(array_filter($index['steps'], $kept));
+        }
+        if ($fresh) {
+            SiteFiles::storageBeside($this->site->content, 'state');
+            $this->files->replace($this->file, json_encode(['records' => (object) $index['records'], 'deleted' => (object) $index['deleted']] + $index, JSON_THROW_ON_ERROR));
+        }
+
+        return $this->index = $index;
+    }
+
+    /**
+     * @param Index $index
+     * @return Index
+     */
+    private static function with(array $index, int $seq, ChangeSet $set): array
+    {
+        [$index['seq'], $index['id']] = [$seq, $set->id];
+        if ($set->migratesTo() !== null) {
+            $index['steps'][] = $seq;
+
+            return $index;
+        }
+        foreach ($set->changes as $change) {
+            if (($index['records'][$change->page][count($index['records'][$change->page] ?? []) - 1] ?? null) !== $seq) {
+                $index['records'][$change->page][] = $seq;
+            }
+            if ($change->field === '$page' || $change->field === '$media') {
+                unset($index['deleted'][$change->page]);
+                if ($change->after === null) {
+                    $index['deleted'][$change->page] = $seq;
+                }
+            }
+        }
+
+        return $index;
+    }
+
+    /** @return Index|null null when there is none, or it is of another log, as after a restore */
+    private function stored(int $head, int $oldest): ?array
+    {
+        $json = @file_get_contents($this->file);
+        $index = $json === false ? null : json_decode($json, true);
+        if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null)) {
+            return null;
+        }
+        if ($index['seq'] > $head || $index['seq'] < $oldest || $this->log->changeSet($index['seq'])?->id !== $index['id']) {
+            return null;
+        }
+        /** @var Index $index the file only ever holds what index() wrote */
+        return $index;
+    }
+}

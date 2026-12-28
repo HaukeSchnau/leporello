@@ -76,6 +76,14 @@ final class Pages
         return $path === null ? null : Json::decode($this->read($path));
     }
 
+    /** $page as its `page.json` decodes. */
+    public static function json(Page $page): \stdClass
+    {
+        $decoded = Json::decode($page->toJson());
+
+        return $decoded instanceof \stdClass ? $decoded : throw new \LogicException('A Page encodes as an object.');
+    }
+
     public function pathOf(string $id): ?string
     {
         return $this->paths()[$id] ?? ($id === Page::SITE && !$this->occupied(Template::SITE) ? Template::SITE : null);

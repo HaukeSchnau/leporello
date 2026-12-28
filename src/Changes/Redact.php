@@ -172,6 +172,8 @@ final readonly class Redact
             }
         }
         (new Uses($content, new AtomicFiles("$content/.changes/tmp")))->forget();
+        // It names entries whose changes on a record may be gone now.
+        @unlink($this->site->storagePath('state') . '/history.json');
         Doctor::refreshPdfTitles($this->site);
         // Publish renders the cache again and refreshes the index before it lets go of the lock.
         HtmlCache::of($this->site)?->expire();

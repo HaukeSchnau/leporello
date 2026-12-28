@@ -1210,6 +1210,19 @@ final readonly class Publish
     }
 
     /**
+     * $page with $changes of the log applied or undone in memory, each value as the log holds it, a Translation's
+     * `source` included. A change that cannot apply, as after a hand edit, is left out.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function replayed(Page $page, array $changes): Page
+    {
+        [$fields, $translations] = $this->byPage($changes)[$page->id] ?? [[], []];
+
+        return self::applied($page, $fields, $translations)[0];
+    }
+
+    /**
      * Every Page as $changes would leave it, applied in memory the way Publish applies them: Pages
      * created, moved and deleted first, then each Page's Field changes and Translations.
      *

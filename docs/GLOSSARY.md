@@ -130,6 +130,14 @@ _Avoid_: API key, MCP key
 The ordered record of every **Change set** a **Site** has applied. History and time travel read it.
 _Avoid_: history file, audit log, journal
 
+**Version**:
+What a **Page** or a file held after one entry of the **Change log**. The panel calls the list of them "Verlauf". Bringing one back makes it the person's draft.
+_Avoid_: revision, snapshot, backup
+
+**Trash**:
+The deleted **Pages** and files that the **Change log** can still bring back. The panel calls it "Papierkorb".
+_Avoid_: recycle bin, archive, deleted items
+
 **Publish**:
 Apply a **Change set** to the live **Site**.
 _Avoid_: save, deploy, go live

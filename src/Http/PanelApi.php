@@ -83,6 +83,15 @@ final readonly class PanelApi
 
     private const string PASSKEY_FAILED = 'Mit diesem Passkey klappt die Anmeldung nicht.';
 
+    /** What a page in the panel's preview frame goes out with: no cache, no search engine and no script. */
+    public const array PREVIEW_HEADERS = [
+        'Content-Type' => 'text/html; charset=utf-8',
+        'Cache-Control' => 'no-store',
+        'X-Robots-Tag' => 'noindex',
+        'X-Content-Type-Options' => 'nosniff',
+        'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
+    ];
+
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
     public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
 
@@ -185,12 +194,23 @@ final readonly class PanelApi
         }
         if ($media !== null) {
             // A file has its editing set and its versions, but no preview of its own and no preview links.
-            if (!in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file'], true)) {
+            if (preg_match('~\Ahistory(?:/\d+)?\z~', implode('/', array_slice($parts, 2))) !== 1 && !in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file'], true)) {
                 return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
             }
             $shape[0] = 'pages';
             $shape[1] = '{page}';
             $page = $media;
+        }
+        $version = $page !== null && ($parts[2] ?? null) === 'history' && preg_match('/\A\d{1,8}\z/', $parts[3] ?? '') === 1 ? (int) $parts[3] : null;
+        if ($version !== null) {
+            $shape[3] = '{seq}';
+        }
+        $deleted = $parts[0] === 'trash' ? $parts[1] ?? null : null;
+        if ($deleted !== null) {
+            if (!Ids::isPage($deleted) && !Ids::isMedia($deleted)) {
+                return self::json(400, ['error' => 'Das ist keine ID einer Seite oder Datei.']);
+            }
+            $shape[1] = '{record}';
         }
         if ($token !== null) {
             $shape[3] = '{token}';
@@ -247,6 +267,11 @@ final readonly class PanelApi
                 stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
             ),
             ['GET', 'history'] => $read(fn (): array => (new HistoryApi($this->site))->recent($request)),
+            ['GET', 'pages/{page}/history'] => $read(fn (): array => (new HistoryApi($this->site))->versions($request, (string) $page)),
+            ['GET', 'pages/{page}/history/{seq}'] => $read(fn (): array => (new HistoryApi($this->site))->version((string) $page, (int) $version)),
+            ['GET', 'pages/{page}/history/{seq}/preview'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->preview($request, $account, (string) $page, (int) $version)),
+            ['GET', 'trash'] => $read(fn (): array => (new HistoryApi($this->site))->trash()),
+            ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),
@@ -947,13 +972,7 @@ final readonly class PanelApi
         if ($page === null) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
-        $headers = [
-            'Content-Type' => 'text/html; charset=utf-8',
-            'Cache-Control' => 'no-store',
-            'X-Robots-Tag' => 'noindex',
-            'X-Content-Type-Options' => 'nosniff',
-            'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
-        ];
+        $headers = self::PREVIEW_HEADERS;
         try {
             $publish = Publish::of($this->site, $this->site->schema());
             $library = $publish->media()->library([...$changes, ...$arriving]);
@@ -1792,7 +1811,8 @@ final readonly class PanelApi
 
     /**
      * What the panel sees of an editing Change set: its changes, and which of their Fields moved on
-     * the live Site since their `before`, with the head seq to compare with the set's `baseSeq`.
+     * the live Site since their `before`, with who changed the record last since the set began, and the head seq
+     * to compare with the set's `baseSeq`.
      *
      * @return ?array<string, mixed>
      */
@@ -1802,6 +1822,8 @@ final readonly class PanelApi
             return null;
         }
 
+        $moved = $sets->moved($set);
+
         return [
             'id' => $set->id,
             'status' => $set->status,
@@ -1810,7 +1832,8 @@ final readonly class PanelApi
             'head' => $sets->head(),
             'days' => EditingChangeSets::days($set->updatedAt()),
             'changes' => self::shownChanges($sets->shown($set), $set->changes),
-            'moved' => $sets->moved($set),
+            'moved' => $moved,
+            'movedBy' => $moved === [] ? null : (new HistoryApi($this->site))->lastOn($set->changes[0]->page ?? '', $set->baseSeq ?? 0),
         ];
     }
 
