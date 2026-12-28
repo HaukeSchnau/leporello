@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 
 /**
@@ -160,6 +161,12 @@ final class Template
         $this->menuField = ['field' => $field, 'hides' => $hides];
 
         return $this;
+    }
+
+    /** Whether $page is in the menu by the toggle that decides it, or null for a Template without one. */
+    public function isInMenu(Page $page): ?bool
+    {
+        return $this->menuField === null ? null : ($page->field($this->menuField['field']) === true) !== $this->menuField['hides'];
     }
 
     public function isOnce(): bool

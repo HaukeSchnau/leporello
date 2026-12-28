@@ -51,8 +51,11 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
   )
 }
 
-/** The start page is `/` in every language, so it has no address of its own, everybody sees it, and it stays. So do the Site Fields. */
-export const hasSettings = (editing: Editor.Editing) => !((editing.path === "home" && !editing.created) || editing.page === Api.SITE)
+/**
+ * The start page is `/` in every language, so it has no address of its own, everybody sees it, and it stays. So do the
+ * Site Fields, and the Page for wrong addresses, which has its place by its address and answers at every other.
+ */
+export const hasSettings = (editing: Editor.Editing) => !(((editing.path === "home" || editing.path === PageTree.MISSING) && !editing.created) || editing.page === Api.SITE)
 
 /**
  * What the Formular shows instead of the Fields while the Page is to be deleted, with the files only
@@ -92,7 +95,7 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
   )
 }
 
-/** Who sees the Page, as one question: with a link alone, or everybody, and where the Site has a switch for its menu, whether it is there. */
+/** Where visitors find the Page, as one question, which takes in the Site's own switch for its menu. Each answer says what a visitor meets. */
 function Visible(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly template: Dump.Template | undefined }) {
   const { editing, controller, template } = props
   const id = useId()
@@ -103,31 +106,30 @@ function Visible(props: { readonly editing: Editor.Editing; readonly controller:
   // A Page that is offline comes back as it was, unless the person says otherwise.
   const now = Online.published(editing.live, status, editing.cameFrom)
   const isInMenu = (toggle === true) !== (menu?.hides === true)
-  const choices =
-    menu === undefined
-      ? Visibility.CHOICES.map((choice) => ({ label: choice.label, isChosen: choice.name === now, values: { $status: choice.name } }))
-      : [
-          { label: "Alle, auch im Menü", isChosen: now === "listed" && isInMenu, values: { $status: "listed", [menu.field]: menu.hides !== true } },
-          { label: "Alle, aber nicht im Menü", isChosen: now === "listed" && !isInMenu, values: { $status: "listed", [menu.field]: menu.hides === true } },
-          { label: "Nur mit Link", isChosen: now === "unlisted", values: { $status: "unlisted" } },
-        ]
-  const hint = [editing.live === "draft" ? "Gilt, sobald die Seite wieder online ist." : undefined, Visibility.says(now, template)].filter(Predicate.isNotUndefined).join(" ")
+  const choices = Visibility.choices(template).map(({ status, inMenu, ...words }) => ({
+    ...words,
+    isChosen: status === now && (inMenu === undefined || inMenu === isInMenu),
+    values: { $status: status, ...(menu === undefined || inMenu === undefined ? {} : { [menu.field]: inMenu !== (menu.hides === true) }) },
+  }))
   return (
     <fieldset className="vt" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={`${id}-about`}>
       <legend className="fld-l" id={`${id}-l`}>
         {Visibility.QUESTION}
       </legend>
-      <div className="vt-opts">
+      <div className="vt-opts vis">
         {choices.map((choice) => (
           <label className="vt-opt" key={choice.label}>
             <input type="radio" name={id} checked={choice.isChosen} onChange={() => controller.setAll(choice.values)} />
-            <span className="vt-name">{choice.label}</span>
+            <span>
+              <span className="vt-name">{choice.label}</span>
+              <small>{choice.says}</small>
+            </span>
           </label>
         ))}
       </div>
       <div className="fld-about" id={`${id}-about`}>
         {problem === undefined ? (
-          hint !== "" && <span className="hint">{hint}</span>
+          editing.live === "draft" && <span className="hint">Gilt, sobald die Seite wieder online ist.</span>
         ) : (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {problem}

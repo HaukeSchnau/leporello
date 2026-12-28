@@ -112,17 +112,18 @@ export type Only = { readonly kind: "all" } | { readonly kind: "drafts" } | { re
 
 const isWaiting = (state: State) => state.kind !== "online" && state.kind !== "link"
 
-export const narrowed = (rows: ReadonlyArray<Row>, only: Only, query: string): ReadonlyArray<Row> =>
+/** The lines that fit: of what a person wants to see, those that show or are about each word they typed. */
+export const narrowed = (area: Area, rows: ReadonlyArray<Row>, only: Only, query: string, today: string): ReadonlyArray<Row> =>
   rows.filter(
     (row) =>
       (only.kind === "all" || (only.kind === "drafts" ? isWaiting(row.state) : row.chosen.includes(only.value))) &&
-      (query.trim() === "" || PageTree.finds(row.page, query)),
+      (query.trim() === "" || PageTree.finds(row.page, query, `${detail(area, row, today)} ${row.state.text}`)),
   )
 
 /** How many lines wait to go online. */
 export const waitingIn = (rows: ReadonlyArray<Row>): number => rows.filter((row) => isWaiting(row.state)).length
 
-const lastDay = (row: Row): string | undefined => row.until ?? row.date?.slice(0, 10)
+const lastDay = (row: Row): string | undefined => (row.until ?? row.date)?.slice(0, 10)
 
 /** Events as a person looks for them: those to come, the next one first and those without a date before it, and those that are over, the last one first. */
 export const split = (rows: ReadonlyArray<Row>, today: string): { readonly ahead: ReadonlyArray<Row>; readonly over: ReadonlyArray<Row> } => {

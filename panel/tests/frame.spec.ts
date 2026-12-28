@@ -152,12 +152,12 @@ for (const width of [1440, 390]) {
         await expect(tree.getByRole("link", { name: "Impressum" })).toBeHidden()
         await tree.getByText("Selten gebraucht").click()
         await expect(tree.getByRole("link", { name: "Impressum" })).toBeVisible()
-        await expect(tree.getByRole("link", { name: "Nicht gefunden" })).toBeVisible()
+        await expect(tree.getByRole("link", { name: "Hinweis bei falscher Adresse Nicht gefunden" })).toBeVisible()
         await shot(page, "seiten")
 
         await tree.getByRole("button", { name: "in „Backstube“" }).click()
         await tree.getByRole("link", { name: "+ Neue Seite unter „Backstube“" }).click()
-        await expect(page.getByText("Liegt unter „Backstube“.")).toBeVisible()
+        await expect(page.getByRole("combobox", { name: "Liegt unter" })).toHaveValue("Backstube")
       })
 
       test("every place is one press away, by the names the Schema and the Site give", async ({ page, site }) => {

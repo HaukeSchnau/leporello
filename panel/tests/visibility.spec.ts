@@ -4,10 +4,10 @@ import { chooseKind, EMAIL, expect, go, KONTAKT, leave, newPage, openPage, openS
 // Whether visitors see a Page, the one button that changes it, and the way to what keeps a draft from going online:
 // the states and transitions of docs/spec.md, "What is online".
 
-const row = (page: Page, title: string) => tree(page).getByRole("link", { name: title })
+const row = (page: Page, title: string) => tree(page).getByRole("link", { name: new RegExp(`^${title}`) })
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const visibility = (page: Page) => card(page).getByRole("radiogroup", { name: "Wer sieht die Seite?" })
+const visibility = (page: Page) => card(page).getByRole("radiogroup", { name: "Wo finden Besucher die Seite?" })
 const act = (page: Page, name: string) => page.locator(".bar").getByRole("button", { name, exact: true })
 const publish = (page: Page) => act(page, "Veröffentlichen")
 const title = (page: Page) => card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
@@ -85,7 +85,7 @@ for (const width of [1440, 390]) {
       await openPage(page, "Kontakt")
       await openSettings(page)
       await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
-      await expect(visibility(page)).toContainText("Sie fehlt im Menü, in Listen und in der Suche.")
+      await expect(visibility(page)).toContainText("Menü, Übersichten und die Suche lassen sie weg.")
       await expect(status(page)).toContainText("Online. 1 Änderung wartet")
       await publish(page).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
@@ -135,7 +135,7 @@ for (const width of [1440, 390]) {
       await openPage(page, "Brotbackkurs")
       await openSettings(page)
       await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
-      await expect(visibility(page)).toContainText("Sie fehlt im Menü und in Listen. Die Suche findet sie.")
+      await expect(visibility(page)).toContainText("Menü und Übersichten lassen sie weg, die Suche findet sie.")
     })
 
     test("a Site's own menu switch and who sees the Page are one question", async ({ page, site }) => {
@@ -148,13 +148,17 @@ for (const width of [1440, 390]) {
       await openPage(page, "Brotbackkurs")
       await expect(card(page).getByRole("switch", { name: "Nur in Listen, nicht im Menü" })).toHaveCount(0)
       await openSettings(page)
-      await expect(visibility(page).getByRole("radio", { name: "Alle, auch im Menü" })).toBeChecked()
-      await visibility(page).getByRole("radio", { name: "Alle, aber nicht im Menü" }).check()
+      await expect(visibility(page).getByRole("radio", { name: /^Im Menü/ })).toBeChecked()
+      await visibility(page).getByRole("radio", { name: /^Nicht im Menü/ }).check()
       await publish(page).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       const stored = JSON.parse(await site.read("content/termine/brotbackkurs/page.json")) as { status: string; fields: Record<string, unknown> }
       expect([stored.status, stored.fields.nurListe]).toEqual(["listed", true])
-      await expect(visibility(page).getByRole("radio", { name: "Alle, aber nicht im Menü" })).toBeChecked()
+      await expect(visibility(page).getByRole("radio", { name: /^Nicht im Menü/ })).toBeChecked()
+      await home(page)
+      await openPage(page, "Startseite")
+      await home(page)
+      await expect(page.getByRole("main").getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Nicht im Menü")
     })
 
     test("the panel says that the Pages below stay online, and the start page has nothing to settle", async ({ page, site }) => {
@@ -264,7 +268,7 @@ test.describe("on the starter Site", () => {
     await expect(card(page).getByRole("heading", { name: "Backstube Möwe" })).toBeVisible()
     await openPage(page, "Anfahrt")
     await openSettings(page)
-    await visibility(page).getByRole("radio", { name: "Alle" }).check()
+    await visibility(page).getByRole("radio", { name: /^Auf der Website/ }).check()
     await expect(status(page)).toContainText("Gespeichert")
     await expect(page.frameLocator("iframe").first().getByText("Mit dem Bus bis zum Hafen.")).toBeVisible()
     await publish(page).click()
@@ -284,8 +288,8 @@ test("a colleague's other choice shows both by name", async ({ page, site }) => 
   await publish(page).click()
 
   const asks = page.getByRole("region", { name: "Inzwischen online geändert" })
-  await expect(asks.getByRole("radiogroup", { name: "Wer sieht die Seite?" })).toContainText("Nur mit Link")
-  await expect(asks.getByRole("radiogroup", { name: "Wer sieht die Seite?" })).toContainText("Nur das Team")
+  await expect(asks.getByRole("radiogroup", { name: "Wo finden Besucher die Seite?" })).toContainText("Nur mit Link")
+  await expect(asks.getByRole("radiogroup", { name: "Wo finden Besucher die Seite?" })).toContainText("Nirgends")
 })
 
 test("both wanting the same is nothing to decide", async ({ page, site }) => {

@@ -93,7 +93,7 @@ for (const width of [1440, 390]) {
       await hits(page).filter({ hasText: "49 weitere zeigen" }).click()
       await expect(hits(page).filter({ hasText: /^Klasse/ })).toHaveCount(50)
       await expect(page.getByRole("dialog").getByRole("status")).toHaveText("50 von 54. Tipp weiter, um sie einzugrenzen.")
-      await box(page).fill("gibt es nicht")
+      await box(page).fill("Quarkstrudel")
       await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Nichts passt dazu.")
     })
 
