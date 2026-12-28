@@ -23,7 +23,7 @@ const counted = (files: ReadonlyArray<Api.MediaFile>, count: number): string => 
 
 const pageName = (page: Api.UsedOn) => page.title ?? PageTree.url(page.path)
 
-export function Deletion(props: { readonly files: ReadonlyArray<string>; readonly controller: Editor.Controller; readonly onClose: () => void; readonly onDone: () => void }) {
+export function Deletion(props: { readonly files: ReadonlyArray<string>; readonly controller: Editor.Controller; readonly onClose: () => void; readonly onDone?: () => void; readonly next?: string }) {
   const { controller, onClose } = props
   const library = useAtomValue(Library.libraryAtom)
   const auth = useAtomValue(Panel.authAtom)
@@ -62,9 +62,9 @@ export function Deletion(props: { readonly files: ReadonlyArray<string>; readonl
   const nothing = plan.files.length === 0
   const confirm = async () => {
     setBusy(true)
-    const answer = await controller.files.remove(plan, asked)
+    const answer = await controller.files.remove(plan, asked, props.next)
     setBusy(false)
-    if (answer === true) return props.onDone()
+    if (answer === true) return props.onDone?.()
     if (answer === false) return onClose()
     setChanged(true)
     setPlan(answer)

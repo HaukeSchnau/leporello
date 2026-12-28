@@ -154,7 +154,7 @@ final class PageStatusTest extends TestCase
 
         $shown = self::array(self::decode($this->api('GET', 'proposals/' . self::SET)['body'])['proposal'] ?? null);
 
-        self::assertSame(['label' => 'Wer sieht die Seite?'] + $change, array_replace(['label' => null], self::array(self::array($shown['changes'])[0])));
+        self::assertSame(['label' => 'Wo finden Besucher die Seite?'] + $change, array_replace(['label' => null], self::array(self::array($shown['changes'])[0])));
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

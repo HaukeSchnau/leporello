@@ -218,7 +218,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
         )}
         {proposal.status === "live" && proposal.pages[0] !== undefined && (
           <p className="vs-times">
-            <a href={`#/seiten/${proposal.pages[0].id}`}>Seite im Panel öffnen</a>
+            <a href={`#/seiten/${proposal.pages[0].id}`}>Seite zum Bearbeiten öffnen</a>
           </p>
         )}
       </div>

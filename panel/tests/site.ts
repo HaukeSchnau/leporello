@@ -449,7 +449,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         url,
         code,
         secondFactor: async (page) => {
-          await page.getByLabel("Code aus der Authenticator-App").fill(await code())
+          await page.getByLabel("Code aus der App auf deinem Handy").fill(await code())
           await page.getByRole("button", { name: "Bestätigen" }).click()
         },
         assistant: async (tool, args) => {
@@ -539,6 +539,15 @@ export const toLibrary = async (page: Page, name: "Fotos" | "Dokumente" = "Fotos
 export const openSetting = async (page: Page, name: string) => {
   await go(page, "Zugang")
   await page.getByRole("main").getByRole("link", { name }).click()
+}
+
+/**
+ * Leaves a report of just now, as a run on a host with these checks does. Technik runs the check itself without
+ * one, which keeps PHP's built-in server busy until every probe gave up.
+ */
+export const reportOf = async (site: Site, checks: Readonly<Record<string, unknown>>) => {
+  await mkdir(join(site.root, "storage/doctor"), { recursive: true })
+  await site.write("storage/doctor/report.json", JSON.stringify({ checkedAt: new Date().toISOString(), lock: "flock", checks: { php: { ok: true, version: "8.3.1" }, ...checks } }))
 }
 
 /** Opens one of the person's own things on the page about people and settings. */

@@ -909,6 +909,7 @@ export const make = (options: {
     } catch {
       // Nothing was stored.
     }
+    uploads.forget()
   }
 
   /**
@@ -942,7 +943,7 @@ export const make = (options: {
     registry.set(reopeningAtom, false)
     if (failure._tag === "Api.Unauthorized") return unauthorized(failure)
     if (failure._tag === "Api.Refused" && failure.status === 404) lost(page)
-    const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
+    const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade die Seite neu, um es noch einmal zu versuchen."
     registry.set(openAtom, { kind: "failed", page, message })
   }
 
@@ -997,6 +998,8 @@ export const make = (options: {
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
     if (restored || (behind && isSafe)) schedule()
     uploads.deliver()
+    if (aim?.page === loaded.page) goTo(aim.key)
+    aim = null
   }
 
   /** Puts offered edits into the draft, as one undo step where the live Site did not move under them, or drops them. */
@@ -1452,7 +1455,7 @@ export const make = (options: {
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
       gone(
         here(),
-        target.media === null ? "Die Seite ist gelöscht. Sie liegt im Papierkorb." : "Die Datei ist gelöscht. Sie liegt im Papierkorb.",
+        `„${titleOf(target)}“ ist gelöscht und liegt im Papierkorb.`,
         target.page,
       )
       return registry.set(goneAtom, { page: target.page, id: result.success })
@@ -1668,7 +1671,7 @@ export const make = (options: {
     noLonger.delete(gone.page)
     options.onPublished()
     const media = gone.page.startsWith("md_")
-    const notice = media ? "Rückgängig gemacht. Die Datei ist wieder da." : "Rückgängig gemacht. Die Seite ist wieder da."
+    const notice = `Rückgängig gemacht. ${media ? "Die Datei" : "Die Seite"} ist wieder da.`
     if (!here()) return registry.set(noticeAtom, notice)
     // The route opens the record; the notice waits for it.
     arriving = notice
@@ -1827,6 +1830,16 @@ export const make = (options: {
     registry.set(focusAtom, path)
   }
 
+  /** The Field to show once its Page is open. */
+  let aim: { readonly page: string; readonly key: string } | null = null
+
+  /** Opens a Page at one of its Fields, named by its draft key. */
+  const openAt = (page: string, key: string) => {
+    if (current()?.page === page) return goTo(key)
+    aim = { page, key }
+    window.location.hash = `#/seiten/${page}`
+  }
+
   /** Opens the Site Fields at the one a Page shows, in the language the person works in. */
   const openSiteField = (path: string) => {
     const lang = registry.get(languageAtom)
@@ -1969,6 +1982,7 @@ export const make = (options: {
     const interval = setInterval(() => registry.get(countAtom) > 0 && onFocus(), RECHECK_MS)
     window.addEventListener("focus", onFocus)
     uploads.start()
+    files.start()
     return () => {
       ended = true
       unsubscribe()
@@ -1987,7 +2001,7 @@ export const make = (options: {
     arriving = notice
   }
 
-  const uploads = Uploads.make({ registry, csrf, account: options.account, onUnauthorized: unauthorized })
+  const uploads = Uploads.make({ registry, csrf, account: options.account, onUnauthorized: unauthorized, save: () => flush() })
   const files = Files.make({
     registry,
     csrf,
@@ -2076,7 +2090,7 @@ export const make = (options: {
   const titleOf = (open: Editing): string => {
     if (open.page === Api.SITE) return options.dump.site?.label ?? "Website"
     const title = open.draft.values.title
-    return Predicate.isString(title) && title !== "" ? title : PageTree.url(open.path)
+    return Predicate.isString(title) && title !== "" ? title : open.media === null ? PageTree.url(open.path) : "Datei ohne Titel"
   }
 
   return {
@@ -2116,6 +2130,7 @@ export const make = (options: {
     selectField,
     confirmTranslation,
     goTo,
+    openAt,
     openSiteField,
     undo,
     redo,

@@ -54,7 +54,7 @@ export function Proof(props: {
           </label>
           {security.totp && (
             <label className="fld">
-              <span className="fld-l">Code aus der Authenticator-App</span>
+              <span className="fld-l">Code aus der App auf deinem Handy</span>
               <input className="in" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" required />
               <span className="fld-l">Jeder Code gilt einmal. Hast du dich gerade erst angemeldet, warte auf den nächsten.</span>
             </label>

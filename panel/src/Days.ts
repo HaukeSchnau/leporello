@@ -20,13 +20,14 @@ export const day = (date: string, today: string): string => {
   return away === 0 ? "heute" : away === -1 ? "gestern" : away === 1 ? "morgen" : short.format(at)
 }
 
-/** "Do., 11. Februar 2027, 14:00 Uhr", and until when if that is another day. */
+/** "Do., 11. Februar 2027, 14:00 bis 18:00 Uhr", or until which other day. */
 export const appointment = (date: string, until: string | undefined): string => {
   const at = read(date)
   if (Number.isNaN(at)) return ""
-  const time = date.slice(11, 16)
-  const end = until === undefined || until <= date.slice(0, 10) ? Number.NaN : read(until)
-  return `${long.format(at)}${time === "" ? "" : `, ${time} Uhr`}${Number.isNaN(end) ? "" : `, bis ${short.format(end)}`}`
+  const [time, end] = [date.slice(11, 16), until?.slice(11, 16) ?? ""]
+  const clock = (text: string) => (text === "" ? "" : `, ${text} Uhr`)
+  if (until !== undefined && until.slice(0, 10) > date.slice(0, 10)) return `${long.format(at)}${clock(time)}, bis ${short.format(read(until))}${clock(end)}`
+  return `${long.format(at)}${clock(end <= time ? time : time === "" ? `bis ${end}` : `${time} bis ${end}`)}`
 }
 
 /** The day and the short month of a date, as a leaf of a calendar shows them. */
@@ -44,5 +45,10 @@ export const ago = (moment: string, now: Date = new Date()): string => {
   if (days > 6) return local.format(at)
   return `${days <= 0 ? "heute" : days === 1 ? "gestern" : weekday.format(at)}, ${clock.format(at)}`
 }
+
+const MONTHS = Array.from({ length: 12 }, (_, at) => new Intl.DateTimeFormat("de-DE", { month: "long", timeZone: "UTC" }).format(Date.UTC(2026, at, 1)))
+
+/** The month of a stored date by its name, or "" for what is no date. */
+export const monthName = (date: string): string => MONTHS[Number(date.slice(5, 7)) - 1] ?? ""
 
 export * as Days from "./Days.ts"

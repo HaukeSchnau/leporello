@@ -12,7 +12,7 @@ import { Proof } from "./Proof.tsx"
 import { Modal } from "./RichTextInput.tsx"
 import { Typed } from "./Typed.ts"
 
-// The Team screen, an admin's: who edits the Site, inviting someone, and helping whoever cannot get in.
+// The Team screen, an admin's: who edits the Site, who hasn't come in yet, inviting someone, and helping whoever cannot get in.
 
 /** What the open dialog asks before it happens, or the sheet that came of it. */
 type Asked =
@@ -20,6 +20,12 @@ type Asked =
   | { readonly kind: "sheet"; readonly handed: Handed }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })
+const until = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" })
+
+/** What a sheet for this account is for: it follows from how the account stands. */
+const reasonOf = (account: Api.AccountEntry): Handed["reason"] => (account.status === "active" ? "password" : account.recovered === undefined ? "invite" : "phone")
+
+const waitsFor = { invite: "Eingeladen, war noch nicht hier.", password: "Ein neues Passwort wartet.", phone: "Wartet auf ein neues Passwort." } as const satisfies Record<Handed["reason"], string>
 
 export function Accounts({ session, siteName }: { readonly session: Api.Session; readonly siteName: string }) {
   const registry = useContext(RegistryContext)
@@ -70,7 +76,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
       hand("invite")(made)
     })
   }
-  const newLink = (reason: Handed["reason"], account: string) => void run(Api.newLink({ csrf, account }), hand(reason))
+  const newLink = (account: Api.AccountEntry) => void run(Api.newLink({ csrf, account: account.id }), hand(reasonOf(account)))
   const setDisabled = (account: string, disabled: boolean) =>
     void run(Api.setDisabled({ csrf, account, disabled }), (entry) => {
       replace(entry)
@@ -82,6 +88,24 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
       {label}
     </button>
   )
+  /** The sheet someone still holds: what it is for, until when it is valid, and what can be done about it. */
+  const sheetOf = (account: Api.AccountEntry): ReactNode => {
+    const { linkExpiresAt: end } = account
+    if (account.status === "disabled" || (account.status === "active" && end === null)) return null
+    const open = end !== null && new Date(end).getTime() > Date.now()
+    return (
+      <span className="acc-sheet">
+        <Icon name="clock" />
+        <span>
+          {waitsFor[reasonOf(account)]} {end === null ? "Es gibt kein gültiges Blatt." : open ? `Das Blatt gilt bis ${until.format(new Date(end))}.` : `Das Blatt ist am ${until.format(new Date(end))} abgelaufen.`}
+        </span>
+        <span className="acc-acts">
+          {button(open ? "Durch ein neues ersetzen" : "Neues Blatt", () => newLink(account))}
+          {account.status === "active" && button(open ? "Ungültig machen" : "Nicht mehr nötig", () => void run(Api.endLink({ csrf, account: account.id }), replace))}
+        </span>
+      </span>
+    )
+  }
   const line = (account: Api.AccountEntry, acts: ReactNode) => (
     <li className="acc" key={account.id}>
       <span className="who" aria-hidden="true">
@@ -93,7 +117,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
           {account.name !== null && `${account.email} · `}
           {account.status === "disabled" ? "Kommt nicht mehr hinein" : `Darf ${People.may[account.role]}`}
         </small>
-        {account.status === "invited" && <small>{account.recovered === undefined ? "Eingeladen, war noch nicht hier" : "Wartet auf ein neues Passwort"}</small>}
+        {account.enrolling && <small>Hat ein Passwort, muss aber den letzten Schritt der Anmeldung noch machen</small>}
         {account.recovered !== undefined && (
           <small>
             Nach verlorenem Handy zurückgesetzt von {account.recovered.by} am {day(account.recovered.at)}
@@ -101,6 +125,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
         )}
       </span>
       <span className="acc-acts">{acts}</span>
+      {sheetOf(account)}
     </li>
   )
 
@@ -108,16 +133,10 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
   const ended = (accounts ?? []).filter((account) => account.status === "disabled")
   const actsOf = (account: Api.AccountEntry): ReactNode => {
     if (account.id === session.account.id) return <a href="#/zugang">Das bist du</a>
-    if (account.status === "invited")
-      return (
-        <>
-          {button("Neues Blatt", () => newLink(account.recovered === undefined ? "invite" : "phone", account.id))}
-          {button("Zugang beenden", () => ask({ kind: "end", account }))}
-        </>
-      )
+    if (account.status === "invited") return button(reasonOf(account) === "invite" ? "Einladung zurückziehen" : "Zugang beenden", () => ask({ kind: "end", account }))
     return (
       <>
-        {button("Passwort zurücksetzen", () => ask({ kind: "password", account }))}
+        {account.linkExpiresAt === null && button("Passwort zurücksetzen", () => ask({ kind: "password", account }))}
         {button("Handy verloren", () => ask({ kind: "phone", account }))}
         {button("Zugang beenden", () => ask({ kind: "end", account }))}
       </>
@@ -181,7 +200,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
                 </label>
               ))}
             </fieldset>
-            <p className="hint">Du bekommst ein Blatt zum Ausdrucken mit einem QR-Code, der einmal gilt. Das Passwort wählt die Person selbst.</p>
+            <p className="hint">Du bekommst ein Blatt zum Ausdrucken mit einem QR-Code. Es gilt 30 Tage und nur einmal. Das Passwort wählt die Person selbst.</p>
             <Problem problem={problem} />
             <div className="dlg-b">
               <button className="btn-pri" type="submit" disabled={busy}>
@@ -202,7 +221,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
             busy={busy}
             problem={problem}
             onClose={close}
-            onPassword={(account) => newLink("password", account.id)}
+            onPassword={newLink}
             onPhone={(account, proof) => void run(Api.recover({ csrf, account: account.id, proof }), hand("phone"))}
             onEnd={(account) => setDisabled(account.id, true)}
           />
@@ -212,6 +231,9 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
   )
 }
 
+/** Whether the person has never been in, so that there is only an invitation to take back. */
+const invited = (account: Api.AccountEntry) => account.status === "invited" && reasonOf(account) === "invite"
+
 const titleOf = (asked: Asked): string => {
   switch (asked.kind) {
     case "password":
@@ -219,7 +241,7 @@ const titleOf = (asked: Asked): string => {
     case "phone":
       return `Hat ${asked.account.displayName} das Handy verloren?`
     case "end":
-      return `Zugang von ${asked.account.displayName} beenden?`
+      return invited(asked.account) ? `Einladung von ${asked.account.displayName} zurückziehen?` : `Zugang von ${asked.account.displayName} beenden?`
     case "sheet":
       return `Das Blatt für ${asked.handed.account.displayName}`
   }
@@ -244,7 +266,7 @@ function Question(props: {
     return (
       <Proof label="Handy verloren" confirm="Sofort zurücksetzen" busy={busy} problem={problem} onProof={(proof) => props.onPhone(account, proof)} onCancel={onClose}>
         <p className="rg-p">
-          {name} wird sofort überall abgemeldet. Das alte Passwort, das Handy und die App öffnen den Zugang nicht mehr. Du bekommst ein Blatt, mit dem {name} wieder hineinkommt.
+          {name} wird sofort überall abgemeldet. Das alte Passwort, das Handy und die App öffnen den Zugang nicht mehr. Du bekommst ein Blatt zum Ausdrucken, mit dem {name} wieder hineinkommt. Es gilt 3 Tage und nur einmal.
         </p>
         <p className="rg-p">Gib das Blatt {name} am besten persönlich. Bestätige vorher, dass du es bist.</p>
       </Proof>
@@ -265,9 +287,14 @@ function Question(props: {
   return asked.kind === "password" ? (
     <>
       <p className="rg-p">
-        Du bekommst ein Blatt, mit dem {name} ein neues Passwort festlegt. Bis dahin gilt das alte weiter. Mit dem neuen wird {name} auf allen anderen Geräten abgemeldet.
+        Du bekommst ein Blatt zum Ausdrucken, mit dem {name} ein neues Passwort festlegt. Es gilt 14 Tage und nur einmal. Bis dahin gilt das alte Passwort weiter. Mit dem neuen wird {name} auf allen anderen Geräten abgemeldet.
       </p>
       {confirm("Blatt erstellen", () => props.onPassword(account))}
+    </>
+  ) : invited(account) ? (
+    <>
+      <p className="rg-p">Das Blatt gilt dann nicht mehr, und {name} kommt nicht hinein. Du kannst {name} jederzeit wieder zulassen.</p>
+      {confirm("Einladung zurückziehen", () => props.onEnd(account))}
     </>
   ) : (
     <>

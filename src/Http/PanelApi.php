@@ -34,6 +34,7 @@ use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
 use Leporello\Media\Receipts;
 use Leporello\Media\Refused;
+use Leporello\Media\Shapes;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\OAuth\Grants;
@@ -134,14 +135,15 @@ final readonly class PanelApi
     }
 
     /**
-     * The file that `GET media/<id>/file?name=<stored name>` asks for, which no visitor gets: a deleted one or an old
-     * version, while its bytes are kept. It is for whoever is logged in. Every other request is answer()'s.
+     * The file that `GET media/<id>/file?name=<stored name>` asks for, also one no visitor gets, such as a deleted one or
+     * an old version, while its bytes are kept. A document's address has a readable name after `file/`, which only the
+     * browser reads. It is for whoever is logged in. Every other request is answer()'s.
      *
      * @return string|array{int, string, array<string, string>}|null its path, the answer that refuses it, or null for another request
      */
     public function file(Request $request): string|array|null
     {
-        if (preg_match('~\A' . self::PREFIX . 'media/([^/]+)/file\z~', $request->path, $match) !== 1 || !in_array($request->method, ['GET', 'HEAD'], true)) {
+        if (preg_match('~\A' . self::PREFIX . 'media/([^/]+)/file(?:/[^/]+\.pdf)?\z~', $request->path, $match) !== 1 || !in_array($request->method, ['GET', 'HEAD'], true)) {
             return null;
         }
         $refused = $this->withSession($request, write: false, then: static fn (): array => [200, '', []]);
@@ -300,6 +302,7 @@ final readonly class PanelApi
             ['GET', 'trash'] => $read(fn (): array => (new HistoryApi($this->site))->trash()),
             ['DELETE', 'trash/{record}'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => (new HistoryApi($this->site))->erase((string) $deleted, self::author($account)))),
             ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
+            ['GET', 'search'] => $read(fn (Account $account): array => (new SearchApi($this->site))->find($request, self::author($account))),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),
@@ -349,6 +352,7 @@ final readonly class PanelApi
             ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
             ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->enable((string) $account)))),
             ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
+            ['DELETE', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->endLink((string) $account)))),
             ['POST', 'accounts/{account}/recover'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->recover($request, $caller, (string) $account))),
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
@@ -377,10 +381,11 @@ final readonly class PanelApi
     private function warnings(): array
     {
         $schema = $this->site->schema();
-        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->config()->zone);
+        $zone = $this->site->config()->zone;
+        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($zone);
         $overdue = array_map(static fn (array $set): array => [
             'code' => 'overdue',
-            'message' => "Eine geplante Änderung sollte seit {$set['publishAt']} online sein, lässt sich aber nicht veröffentlichen.",
+            'message' => 'Eine geplante Änderung sollte seit ' . (new \DateTimeImmutable($set['publishAt']))->setTimezone($zone)->format('j.n.Y, G:i') . ' Uhr online sein, lässt sich aber nicht veröffentlichen.',
             'id' => $set['id'],
             'publishAt' => $set['publishAt'],
             'reason' => $set['code'],
@@ -406,7 +411,7 @@ final readonly class PanelApi
 
                 return [[
                     'code' => 'siteFieldsTaken',
-                    'message' => "Unter der Adresse /$path/ liegt die Seite$name. Diesen Platz braucht Leporello für „{$label}“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.",
+                    'message' => "Unter der Adresse /$path/ liegt die Seite$name. Diesen Platz braucht die Website für „{$label}“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.",
                     'page' => $page->id,
                 ]];
             }
@@ -975,7 +980,9 @@ final readonly class PanelApi
             $listedBy = $schema->template($page->template)?->dateField();
             $date = $listedBy === null ? [] : ['date' => $page->field($listedBy)];
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
+            $inMenu = $schema->template($page->template)?->isInMenu($page);
+
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + ($inMenu === null ? [] : ['inMenu' => $inMenu]) + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
@@ -1026,7 +1033,7 @@ final readonly class PanelApi
      * Everyone's drafts, the one saved last first: of which Page, media file or the Site Fields, and whose. A
      * Page that a draft creates is in no list but its author's, so it brings its Template along.
      *
-     * @return list<array{record: string, title: ?string, by: string, mine: bool, changes: int, days: ?int, created?: string}>
+     * @return list<array{record: string, title: ?string, by: string, mine: bool, changes: int, days: ?int, created?: string, exchanges?: true}>
      */
     private function teamDrafts(Account $account, EditingChangeSets $sets): array
     {
@@ -1043,7 +1050,7 @@ final readonly class PanelApi
                 'mine' => $set->author === self::author($account),
                 'changes' => count($sets->shown($set)),
                 'days' => EditingChangeSets::days($set->updatedAt()),
-            ] + ($new === null ? [] : ['created' => $new[1]->template]);
+            ] + ($new === null ? [] : ['created' => $new[1]->template]) + ($sets->exchanges($set) === null ? [] : ['exchanges' => true]);
         }, $sets->allDrafts());
     }
 
@@ -1283,15 +1290,30 @@ final readonly class PanelApi
             array_values(MediaFile::fieldsOf($file)),
         );
 
+        $set = $sets->of(self::author($account), $id);
+        $next = $set === null ? null : $sets->exchanges($set);
+        $files = new FilesApi($this->site, self::author($account));
+
         return self::json(200, [
             'media' => self::mediaEntry($library, $file),
             'record' => $file->decoded(),
             'fields' => $fields,
             'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
-            'versions' => array_map(static fn (array $entry): array => $entry + $library->forPanel()->urls($id, $entry['version']), (new FilesApi($this->site, self::author($account)))->versions($id)),
-            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
+            'shapes' => $this->shapes($id),
+            'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
+            'changeSet' => $this->changeSet($sets, $set),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
         ]);
+    }
+
+    /** @return list<string> the shapes the Site cuts the photo to on the Pages that use it, by name */
+    private function shapes(string $id): array
+    {
+        $pages = $this->livePages();
+        $on = array_unique(array_column($this->uses()[$id] ?? [], 'page'));
+
+        return (new Shapes(Renderer::dump($this->site->schema())))->of($id, array_map($pages->get(...), array_values(array_filter($on, static fn (string $page): bool => $pages->pathOf($page) !== null))));
     }
 
     /**
@@ -1328,9 +1350,9 @@ final readonly class PanelApi
     }
 
     /**
-     * Stores the body as a new version of the file and puts it online, wherever the file stands: the bytes are
-     * checked and resized as an upload's. A replacement keeps the file's kind. When they are the ones online now, the
-     * answer is `same`. A PDF's text is read once its bytes are live.
+     * Stores the body as a new version of the file and has the person's draft of it exchange the current one for that:
+     * the bytes are checked and resized as an upload's. A replacement keeps the file's kind. When they are the ones
+     * online now, the answer is `same`. The draft is written here and not by the panel, whose tab may be closed by now.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1343,19 +1365,41 @@ final readonly class PanelApi
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
 
-        return $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
+        return $this->withReceipt($request, $account, fn (): array => $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
             $upload = Upload::check($path, $name);
             if (MediaFile::replacementProblem($current, $upload) !== null) {
                 return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
             $version = $library->add($id, $path, $upload, $name);
-            $answer = (new FilesApi($this->site, self::author($account)))->useVersion($id, $version) + ['version' => $version] + $library->urls($id, $version);
-            if ($answer['result'] === 'same') {
-                return self::json(200, $answer);
-            }
+            $answer = ['result' => $this->editingSets()->exchange(self::author($account), $id, $version)];
 
-            return self::json(201, $answer + $this->text($library, $id, $version, $answer));
-        });
+            return match ($answer['result']) {
+                'gone' => self::json(404, ['error' => 'Diese Datei gibt es nicht mehr.']),
+                'same' => self::json(200, $answer),
+                'draft' => self::json(201, $answer + $this->text($library, $id, $version, $answer)),
+            };
+        }));
+    }
+
+    /**
+     * Answers an upload under the receipt that `X-Leporello-Upload` names, if any, so that receivedFiles() can say
+     * what became of it.
+     *
+     * @param \Closure(?\Closure(string): void, ?Receipts): array{int, string, array<string, string>} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    private function withReceipt(Request $request, Account $account, \Closure $answer): array
+    {
+        $key = $request->header('X-Leporello-Upload');
+        if ($key === '') {
+            return $answer(null, null);
+        }
+        if (!Receipts::isKey($key)) {
+            return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
+        }
+        $receipts = new Receipts($this->site, self::author($account));
+
+        return $receipts->during($key, static fn (\Closure $note): array => $answer($note, $receipts));
     }
 
     /**
@@ -1403,7 +1447,7 @@ final readonly class PanelApi
     /**
      * Reads a PDF version's text, so search finds what it says. A PDF that runs PHP out of memory
      * ends the request, so its 201, which says the text was not read, goes out from the shutdown.
-     * The file is live by then and a Page may use it, so the search index is brought up to it.
+     * A new file is live by then and a Page may use it, so the search index is brought up to it.
      *
      * @param array{name: string, type: string, size: int, width?: int, height?: int} $version
      * @param array<string, mixed> $answer what the request answers besides
@@ -1453,25 +1497,17 @@ final readonly class PanelApi
      */
     private function upload(Request $request, Account $account): array
     {
-        $key = $request->header('X-Leporello-Upload');
-        if ($key !== '' && !Receipts::isKey($key)) {
-            return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
-        }
-
-        $receipts = new Receipts($this->site, self::author($account));
-        $answer = fn (?\Closure $note = null): array => $this->received($request, function (string $path, string $name) use ($request, $account, $key, $receipts, $note): array {
+        return $this->withReceipt($request, $account, fn (?\Closure $note, ?Receipts $receipts): array => $this->received($request, function (string $path, string $name) use ($request, $account, $receipts, $note): array {
             $waits = $request->header('X-Leporello-More') !== '';
             [$file, $answer] = (new Import($this->site, self::author($account)))->file($path, $name, $waits, $note);
-            $isAlone = $answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key);
+            $isAlone = $answer['result'] === 'waits' && $receipts?->isAlone($request->header('X-Leporello-Upload')) === true;
             // The same file may wait from an upload before, and this one asks for it online.
             if ($isAlone || (!$waits && $answer['result'] === 'known' && in_array($file->id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true))) {
                 $this->publishWaiting($account);
             }
 
             return $this->imported($file, $answer);
-        });
-
-        return $key === '' ? $answer() : $receipts->during($key, $answer);
+        }));
     }
 
     /**
@@ -1633,7 +1669,7 @@ final readonly class PanelApi
             return $german === null ? $problem : $kept + ['code' => $problem['code'], 'message' => $german];
         }, $problems);
 
-        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid', 'problems' => $worded]);
+        return self::json(422, ['error' => 'Das passt nicht zu den Feldern dieser Seite.', 'code' => 'invalid', 'problems' => $worded]);
     }
 
     /**
@@ -1691,7 +1727,7 @@ final readonly class PanelApi
         }
         $seen = self::seen($input);
         if ($seen === null) {
-            return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade das Panel neu.']);
+            return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $answer = $sets->discard(self::author($account), $page, $seen[0], $seen[1]);
@@ -1740,7 +1776,7 @@ final readonly class PanelApi
         }
         $seen = self::seen($input);
         if ($seen === null) {
-            return self::json(400, ['error' => 'Das Speichern braucht changeSet, rev und changes. Lade das Panel neu.']);
+            return self::json(400, ['error' => 'Das Speichern braucht changeSet, rev und changes. Lade die Seite neu.']);
         }
         $edits = self::edits($input->changes ?? null, 'changes');
         $inFlight = property_exists($input, 'inFlight') ? self::edits($input->inFlight, 'inFlight') : null;
@@ -1796,7 +1832,7 @@ final readonly class PanelApi
             $page = $change instanceof \stdClass ? $change->page ?? null : null;
             if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'before') || !property_exists($change, 'after') || !($lang === null || is_string($lang)) || !($page === null || is_string($page))) {
                 // A panel from before an update sends no `before`. Its edits stay in the browser and come back with the reload.
-                return "{$key}[$i] braucht field, before und after, und lang und page sind Texte. Lade das Panel neu.";
+                return "{$key}[$i] braucht field, before und after, und lang und page sind Texte. Lade die Seite neu.";
             }
             $edits[] = ['page' => $page, 'field' => $change->field, 'lang' => $lang, 'before' => $change->before, 'after' => $change->after];
         }
@@ -1818,7 +1854,7 @@ final readonly class PanelApi
         }
         $seen = self::seen($input);
         if ($seen === null) {
-            return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade das Panel neu.']);
+            return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $set = $sets->of(self::author($account), $page);
@@ -1859,7 +1895,7 @@ final readonly class PanelApi
         $seen = self::seen($input);
         $resolutions = self::resolutions($input->resolutions ?? null);
         if ($seen === null || is_string($resolutions)) {
-            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade das Panel neu.']);
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], $resolutions);
@@ -1966,7 +2002,7 @@ final readonly class PanelApi
             $keep = $resolution instanceof \stdClass ? $resolution->keep ?? null : null;
             $page = $resolution instanceof \stdClass ? $resolution->page ?? null : null;
             if (!$resolution instanceof \stdClass || !is_string($resolution->field ?? null) || !($lang === null || is_string($lang)) || !($page === null || is_string($page)) || ($keep !== 'theirs' && $keep !== 'mine') || !property_exists($resolution, 'now')) {
-                return "resolutions[$i] braucht field, keep (theirs oder mine) und now, und lang und page sind Texte. Lade das Panel neu.";
+                return "resolutions[$i] braucht field, keep (theirs oder mine) und now, und lang und page sind Texte. Lade die Seite neu.";
             }
             $list[] = ['page' => $page, 'field' => $resolution->field, 'lang' => $lang, 'keep' => $keep, 'now' => $resolution->now];
         }
@@ -2190,7 +2226,7 @@ final readonly class PanelApi
         try {
             $secret = Accounts::of($this->site)->startTotp($account->id);
         } catch (AccountError) {
-            return self::json(409, ['error' => 'Du hast schon eine Authenticator-App eingerichtet. Entferne sie, um eine neue einzurichten.']);
+            return self::json(409, ['error' => 'Du hast den Code vom Handy schon eingerichtet. Entferne ihn, um ihn neu einzurichten.']);
         }
         if ($secret === null) {
             return self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);

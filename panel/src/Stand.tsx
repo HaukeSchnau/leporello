@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useState } from "react"
 import { Api } from "./Api.ts"
+import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { PlanButton } from "./Geplant.tsx"
@@ -22,6 +23,9 @@ import { SeeOnline } from "./Website.tsx"
 
 const SAVING = { saving: "Wird gespeichert …", failed: "Nicht gespeichert, neuer Versuch gleich", incomplete: "Noch nicht alles gespeichert", saved: "Gespeichert" } as const
 
+/** Whether a draft exchanges its file for another version. */
+const exchangesIn = ({ media, draft }: Editor.Editing): boolean => media !== null && !Draft.equal(draft.values["$file"], draft.before["$file"])
+
 /** What the bar says right after an act, until the next edit. */
 const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, media: boolean): string => {
   const site = page?.id === Api.SITE
@@ -29,7 +33,7 @@ const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, me
     case "published":
       return outcome.draft.draft.values["$status"] === "draft"
         ? "Nicht mehr online. Besucher sehen die Seite nicht."
-        : `Veröffentlicht. ${media ? "Die Datei ist so online." : site ? "Alle Seiten zeigen es so." : "Die Seite ist online."}`
+        : `Veröffentlicht. ${exchangesIn(outcome.draft) ? "Die neue Fassung ist online." : media ? "Die Datei ist so online." : site ? "Alle Seiten zeigen es so." : "Die Seite ist online."}`
     case "offline":
       return "Nicht mehr online. Besucher sehen die Seite nicht."
     case "reverted":
@@ -52,7 +56,7 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const media = editing.media !== null
   const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
   const showWhyNot = useShowWhyNot()
-  const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, scheduled })
+  const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, exchanges: exchangesIn(editing), scheduled })
   // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
   // A draft that waits is none of what taking the Page offline did, so that stays on offer beside it.
   const done = revert === null && (count === 0 || (outcome?.kind === "offline" && !canUndo)) ? outcome : null

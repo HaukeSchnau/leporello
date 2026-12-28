@@ -36,7 +36,7 @@ final class PdfSearchTest extends TestCase
         self::assertSame(['result' => 'live', 'media' => $id, 'text' => true], array_intersect_key($answer, array_flip(['result', 'media', 'text'])));
         $pdf = $this->current($id);
         $stem = substr($pdf, 0, 16);
-        self::assertSame([$pdf, "$stem.txt", 'media.json'], $this->filesIn($id));
+        self::assertSame(["$stem.name", $pdf, "$stem.txt", 'media.json'], $this->filesIn($id));
         self::assertSame("Preisliste der Backstube Möwe\nRoggenmischbrot 4,20 €\nWeißbrot (hell) 3,10 €\nSeite zwei: Öffnungszeiten\nStraße am Hafen 1\n", $this->read("media/$id/$stem.txt"));
         self::assertSame(0, $this->search('Roggenmischbrot')['total'], 'A PDF that no Page links is not public, so search does not show it.');
 
@@ -48,7 +48,7 @@ final class PdfSearchTest extends TestCase
         foreach (['Roggenmischbrot', 'Weißbrot hell', 'Strasse Hafen', 'Preisliste'] as $query) {
             $result = $this->search($query);
             self::assertSame(1, $result['total'], $query);
-            self::assertSame("/media/$id/$pdf", $result['hits'][0]['url'], $query);
+            self::assertSame("/media/$id/$stem/Preisliste.pdf", $result['hits'][0]['url'], $query);
             self::assertSame('Preisliste', $result['hits'][0]['title'], $query);
         }
         self::assertSame(0, $this->search('Roggenmischbrot', 'en')['total'], 'Brotbackkurs is not in English, so the English index leaves its PDF out.');
@@ -56,7 +56,7 @@ final class PdfSearchTest extends TestCase
         $this->publish([['page' => self::KURS, 'field' => 'anmeldung', 'before' => $id, 'after' => self::ANMELDUNG]]);
 
         self::assertSame(0, $this->search('Roggenmischbrot')['total'], 'Unlinked again, the PDF leaves the index.');
-        self::assertSame("$stem.txt", $this->filesIn($id)[1], 'Its text stays, so linking it again needs no new extraction.');
+        self::assertContains("$stem.txt", $this->filesIn($id), 'Its text stays, so linking it again needs no new extraction.');
     }
 
     /** @return iterable<string, array{string, list<string>}> how the PDF is made unreadable, and the PHP options of the import */
@@ -80,7 +80,8 @@ final class PdfSearchTest extends TestCase
         self::assertSame(['live', false], [$answer['result'], $answer['text']], $stdout);
         $id = $answer['media'];
         self::assertIsString($id);
-        self::assertSame([$this->current($id), 'media.json'], $this->filesIn($id), 'The record is live; no text is kept.');
+        $stem = substr($this->current($id), 0, 16);
+        self::assertSame(["$stem.name", "$stem.pdf", 'media.json'], $this->filesIn($id), 'The record is live; no text is kept.');
         if ($kind === 'huge') {
             self::assertStringContainsString('Allowed memory size', $stderr, 'PHP really ran out of memory.');
         }
@@ -92,7 +93,7 @@ final class PdfSearchTest extends TestCase
         ]);
 
         foreach (['Preisliste', 'Hofladen', 'Brötchen'] as $query) {
-            self::assertSame(["/media/$id/{$this->current($id)}"], array_column($this->search($query)['hits'], 'url'), $query);
+            self::assertSame(["/media/$id/$stem/Preisliste.pdf"], array_column($this->search($query)['hits'], 'url'), $query);
         }
         self::assertSame(0, $this->search('Roggenmischbrot')['total']);
     }
@@ -109,14 +110,14 @@ final class PdfSearchTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         self::assertTrue(self::decode($stdout)['text']);
         $new = substr($this->current($id), 0, 16);
-        self::assertSame(["/media/$id/$new.pdf"], array_column($this->search('Kürbiskernbrot')['hits'], 'url'));
+        self::assertSame(["/media/$id/$new/preisliste.pdf"], array_column($this->search('Kürbiskernbrot')['hits'], 'url'));
         self::assertSame(0, $this->search('Roggenmischbrot')['total'], 'The old version is not searched.');
 
         [$exitCode, $stdout] = $this->leporello(['redact', $id, '$file', 'Löschantrag vom 3. März']);
 
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame(["media/$id/$old.pdf", "media/$id/$old.txt"], self::decode($stdout)['purged']);
-        self::assertSame(["$new.pdf", "$new.txt", 'media.json'], $this->filesIn($id));
+        self::assertSame(["$new.name", "$new.pdf", "$new.txt", 'media.json'], $this->filesIn($id), 'What the old version was called goes with its bytes.');
     }
 
     /** @return iterable<string, array{list<string>}> what is imported beside the PDF */

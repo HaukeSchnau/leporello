@@ -1,4 +1,5 @@
 import type { Api } from "./Api.ts"
+import { Days } from "./Days.ts"
 
 // The URL tree as the panel shows it: each Page sits at a path in `content/`, `termine/brotbackkurs`
 // under `termine`, and the German slug is the path's last segment. `home` is the start page at `/`.
@@ -39,8 +40,14 @@ export const isMovable = (page: Api.PageSummary): boolean => page.path !== "home
 /** The Pages below a path, at any depth. */
 export const below = (pages: ReadonlyArray<Api.PageSummary>, path: string): ReadonlyArray<Api.PageSummary> => pages.filter((page) => page.path.startsWith(`${path}/`))
 
-/** What a person calls a Page in a list: by its title, and the first one by what it is, whatever its title says. */
-export const called = (page: Api.PageSummary): string => (page.path === "home" ? "Startseite" : (page.title ?? page.path))
+/** Where the Page lies that answers an address the Site doesn't have (src/Render/UrlTree.php). */
+export const MISSING = "404"
+
+/** What the Pages are for that have a part of their own on every Site. */
+export const purpose = ({ path }: Pick<Api.PageSummary, "path">): string | undefined => (path === "home" ? "Startseite" : path === MISSING ? "Hinweis bei falscher Adresse" : undefined)
+
+/** What a person calls a Page in a list: by its title, or by what it is for, whatever its title says. */
+export const called = (page: Api.PageSummary): string => purpose(page) ?? page.title ?? page.path
 
 /** The addresses the law gives a Page for, which somebody opens once in years. */
 const LEGAL = /^(?:impressum|datenschutz(?:erklaerung)?|barrierefreiheit(?:serklaerung)?|agb|widerruf(?:sbelehrung)?|cookies?)$/
@@ -78,6 +85,12 @@ export const datePrefix = (word: string): string | undefined => {
   return typed === null ? undefined : [typed[3], typed[2]?.padStart(2, "0"), typed[1]?.padStart(2, "0")].filter((part) => part !== undefined).join("-")
 }
 
+/** Whether a word is the name of the month of a date, or starts it: "Feb", "Februar". Two letters start too many. */
+const isMonth = (word: string, date: string): boolean => word.length >= 3 && plain(Days.monthName(date)).startsWith(word)
+
+/** Whether a word is the day of a date, as in "11. Februar". */
+const isDay = (word: string, date: string): boolean => /^\d{1,2}\.$/.test(word) && Number(date.slice(8, 10)) === Number.parseInt(word, 10)
+
 type Searched = Pick<Api.PageSummary, "title" | "path" | "date">
 
 const texts = new WeakMap<Searched, string>()
@@ -85,20 +98,24 @@ const texts = new WeakMap<Searched, string>()
 const textOf = (page: Searched): string => {
   const known = texts.get(page)
   if (known !== undefined) return known
-  const text = plain(`${page.title ?? ""} ${url(page.path)}${page.path === "home" ? " Startseite" : ""}`)
+  const text = plain(`${page.title ?? ""} ${url(page.path)} ${purpose(page) ?? ""}`)
   texts.set(page, text)
   return text
 }
 
-/** Whether a Page holds each word a person typed in its title or address, or in the date its Template lists it by. */
-export const finds = (page: Searched, query: string): boolean => {
-  const text = textOf(page)
+/**
+ * Whether a Page holds each word a person typed in its title or address, in the date its Template lists it by, or in
+ * what else its line `shows`.
+ */
+export const finds = (page: Searched, query: string, shows = ""): boolean => {
+  const text = shows === "" ? textOf(page) : `${textOf(page)} ${plain(shows)}`
   return query
     .trim()
     .split(/\s+/)
     .every((word) => {
       const date = datePrefix(word)
-      return (date !== undefined && page.date?.startsWith(date) === true) || text.includes(plain(word))
+      const typed = plain(word)
+      return (date !== undefined && page.date?.startsWith(date) === true) || text.includes(typed) || (page.date != null && (isMonth(typed, page.date) || isDay(typed, page.date)))
     })
 }
 

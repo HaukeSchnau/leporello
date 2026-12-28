@@ -33,6 +33,8 @@ final class Front
 {
     /** A version of a media file, or one of its widths, by the name it was stored under. */
     private const string MEDIA = '~\A/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:' . Upload::EXTENSION . '))\z~';
+    /** A document by an address with a readable name at its end, which may be any: the hash before it says which version. */
+    private const string DOCUMENT = '~\A/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16})/[^/]+\.pdf\z~';
 
     public static function serve(string $webspace, string $release): void
     {
@@ -153,10 +155,8 @@ final class Front
             [$api, $request] = [new PanelApi($site), Request::fromGlobals($path, $site->config()->trustedProxies)];
             $file = $api->file($request);
             if (is_string($file)) {
+                // A document opens in the tab, since whoever looks at it here wants to read it.
                 header('Cache-Control: private, no-store');
-                if (str_ends_with($file, '.pdf')) {
-                    header('Content-Disposition: attachment');
-                }
                 Serve::send($file);
 
                 return null;
@@ -193,6 +193,21 @@ final class Front
             $current = Library::of($site)->insteadOf($media[1], $media[2]);
             if ($current !== null) {
                 return [302, self::statusPage('Found'), ['Location' => $current]];
+            }
+        }
+        if (preg_match(self::DOCUMENT, $path, $media) === 1) {
+            $library = Library::of($site);
+            $current = $library->insteadOf($media[1], "$media[2].pdf");
+            if ($current !== null) {
+                return [302, self::statusPage('Found'), ['Location' => $current]];
+            }
+            $file = $library->holds($media[1]) ? $library->stored($media[1], "$media[2].pdf") : null;
+            if ($file !== null) {
+                // Apache serves it itself. This is for a host without `.htaccess`.
+                header('Content-Disposition: attachment');
+                Serve::send($file);
+
+                return null;
             }
         }
         $page = static fn (Renderer $renderer, ?Outcome $outcome = null): array => self::page($site, $path, $renderer, $cache, $outcome);

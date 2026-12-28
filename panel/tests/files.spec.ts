@@ -33,7 +33,7 @@ const withDownloads = async (site: Site) => {
     ->templates(
         Template::make('downloads', 'Downloads')->fields($titel(), Items::make('eintraege', 'Einträge')->fields(Link::make('datei', 'Dokument')->required(), Text::make('name', 'Name'))),
         Template::make('bericht', 'Bericht')->newestFirst('datum')->fields($titel(), Date::make('datum', 'Datum')->required()),
-        Template::make('fotos', 'Fotoseite')->fields($titel(), Items::make('bilder', 'Bilder')->fields(Image::make('bild', 'Bild')->required())),
+        Template::make('fotos', 'Fotoseite')->fields($titel(), Items::make('bilder', 'Bilder')->fields(Image::make('bild', 'Bild')->required()->crops('karte'))),
 `),
   )
   const template = await site.read("releases/test/site/templates/seite.php")
@@ -55,6 +55,19 @@ const pdf = async (n: number) => Buffer.concat([await readFile(join(import.meta.
 
 const library = (page: Page, name: "Dokumente" | "Fotos") => page.getByRole("region", { name, exact: true })
 const toast = (page: Page) => page.locator(".ts-at")
+const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
+
+/** The tab closes, as when the telephone rings, and a new one opens the panel. */
+const reopened = async (page: Page, site: Site): Promise<Page> => {
+  const context = page.context()
+  const next = await context.newPage()
+  await page.close({ runBeforeUnload: true })
+  await expect.poll(() => context.pages().length).toBe(1)
+  await next.goto(`${site.url}/panel/`)
+  await expect(next.getByRole("region", { name: "Noch nicht online" })).toBeVisible()
+  return next
+}
+
 const fields = async (site: Site, path: string) => JSON.parse(await site.read(path)).fields
 const fileOf = async (site: Site, id: string): Promise<string> => JSON.parse(await site.read(`media/${id}/media.json`)).file.name
 const logged = async (site: Site) => (await promisify(execFile)("sh", ["-c", "ls content/.changes/log/*/*.json 2>/dev/null | wc -l"], { cwd: site.root })).stdout.trim()
@@ -87,7 +100,7 @@ for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } })
 
-    test("a new version of a document is online everywhere with one press and a file, and Rückgängig is beside it", async ({ page, site }) => {
+    test("a new version stands beside the one online until one press puts it online on every Page, whenever the tab closes", async ({ page, site }) => {
       await withDownloads(site)
       await writePage(site, "downloads", "pg_01JFQ9D0WN10ADS00000000000", "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
       await writePage(site, "verein", "pg_01JFQ9VERE1N00000000000000", "downloads", { title: "Förderverein", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
@@ -100,39 +113,121 @@ for (const width of [1440, 390]) {
 
       await row.getByLabel("Neue Fassung für Preisliste").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
 
-      await expect(toast(page)).toContainText("Die neue Fassung ist online, überall, wo die Datei steht. Alte Links führen ab jetzt zur neuen Datei.")
-      expect(await fileOf(site, PREISLISTE)).not.toBe(before)
-      await expect(row).toContainText("Stand heute")
+      const file = page.getByRole("region", { name: "Datei" })
+      const next = file.getByRole("figure", { name: "Neue Fassung" })
+      await expect(next).toContainText("Preise 2027.pdf")
+      await expect(next.locator("[data-shown] canvas")).toBeVisible()
+      await expect(file.getByRole("figure", { name: "Jetzt online" }).locator("[data-shown] canvas")).toBeVisible()
+      await expect(file.getByRole("list", { name: "Steht auf" }).getByRole("link")).toHaveText(["Downloads", "Förderverein"])
+      await expect(status(page)).toContainText("Online ist noch die bisherige Fassung")
+      expect(await fileOf(site, PREISLISTE)).toBe(before)
       await shot(page, "neue-fassung", width)
-      await toast(page).getByRole("button", { name: "Rückgängig" }).click()
-      await expect(toast(page)).toContainText("Es ist wieder wie vorher.")
+
+      // The telephone: the tab goes, and it is on the start page.
+      const again = await reopened(page, site)
+      const waiting = again.getByRole("region", { name: "Noch nicht online" }).getByRole("listitem").filter({ hasText: "Preisliste" })
+      await expect(waiting).toContainText("Neue Fassung, von dir, heute")
+      await shot(again, "start-neue-fassung", width)
+      await waiting.getByRole("link").click()
+      await again.getByRole("button", { name: "Veröffentlichen" }).click()
+
+      await expect(status(again)).toContainText("Veröffentlicht. Die neue Fassung ist online.")
+      const after = await fileOf(site, PREISLISTE)
+      expect(after).not.toBe(before)
+      for (const path of ["downloads", "verein"]) expect(await fields(site, `content/${path}/page.json`)).toMatchObject({ eintraege: [{ fields: { datei: PREISLISTE } }] })
+      await again.goto(`${site.url}/panel/#/`)
+      await expect(again.getByRole("list", { name: "Zuletzt geändert" })).toContainText(/Preisliste\s*Du: Datei ausgetauscht/)
+      await expect(again.getByText("Alles ist online.")).toBeVisible()
+
+      await again.goto(`${site.url}/panel/#/medien/${PREISLISTE}`)
+      await expect(again.getByRole("region", { name: "Datei" })).toContainText(/Online seit heute, \d\d:\d\d, anna/)
+      await again.getByRole("list", { name: "Frühere Fassungen" }).getByRole("button", { name: "Zurückholen" }).click()
+      await expect(status(again)).toContainText("Online ist noch die bisherige Fassung")
+      expect(await fileOf(site, PREISLISTE)).toBe(after)
+      await again.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(status(again)).toContainText("Die neue Fassung ist online.")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
 
       // The file that is online already says so in words, and nothing waits to be published.
-      await row.getByLabel("Neue Fassung für Preisliste").setInputFiles(join(site.root, `media/${PREISLISTE}/${before}`))
-      await expect(toast(page)).toContainText("Das ist dieselbe Datei wie die, die schon online ist.")
-      await expect(toast(page).getByRole("button", { name: "Rückgängig" })).toHaveCount(0)
+      await again.getByLabel("Neue Fassung für Preisliste").setInputFiles(join(site.root, `media/${PREISLISTE}/${before}`))
+      await expect(toast(again)).toContainText("Das ist genau die Datei, die bei „Preisliste“ schon online ist.")
+      await expect(status(again)).toHaveText("Online")
     })
 
-    test("earlier versions stand under the document with their day and who brought them, and come back in one press", async ({ page, site }) => {
+    test("an exchange that fails says so on the start page and at the document, also after the tab closed, and goes on by itself at the next visit", async ({ page, site }) => {
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/medien/${PREISLISTE}`)
+      const before = await fileOf(site, PREISLISTE)
+      let isBroken = true
+      await page.context().route("**/panel/api/media/*/file", (route) => (isBroken ? route.abort("connectionreset") : route.continue()))
+      const failure = (tab: Page) => tab.getByRole("region", { name: "Datei" }).getByRole("alert")
+      const line = (tab: Page) => tab.getByRole("region", { name: "Noch nicht online" }).getByRole("listitem").filter({ hasText: "Preisliste" })
+      const send = async (tab: Page, name: string, n: number) => {
+        await tab.getByLabel("Neue Fassung für Preisliste").setInputFiles({ name, mimeType: "application/pdf", buffer: await pdf(n) })
+        await expect(failure(tab)).toContainText("Nicht hochgeladen, online ist weiter die bisherige Fassung. Die Verbindung ist abgebrochen.")
+      }
+      await send(page, "Preise 2027.pdf", 3)
+      await shot(page, "nicht-hochgeladen", width)
+
+      const second = await reopened(page, site)
+      await expect(line(second)).toContainText("Neue Fassung „Preise 2027.pdf“, nicht hochgeladen")
+      await expect(second.getByText("Alles ist online.")).toHaveCount(0)
+      await shot(second, "start-nicht-hochgeladen", width)
+      await line(second).getByRole("link").click()
+      isBroken = false
+      await second.getByRole("button", { name: "Noch einmal versuchen" }).click()
+      const next = (tab: Page) => tab.getByRole("figure", { name: "Neue Fassung" })
+      await expect(next(second)).toContainText("Preise 2027.pdf")
+      isBroken = true
+      await send(second, "Preise 2027 richtig.pdf", 5)
+
+      isBroken = false
+      const third = await reopened(second, site)
+      await expect(toast(third)).toContainText("Die neue Fassung von „Preisliste“ ist hochgeladen, aber noch nicht online.")
+      await expect(line(third)).toContainText("Neue Fassung, von dir, heute")
+      await toast(third).getByRole("link", { name: "Ansehen" }).click()
+      await expect(next(third)).toContainText("Preise 2027 richtig.pdf")
+      expect(await fileOf(site, PREISLISTE)).toBe(before)
+    })
+
+    test("a file dropped on a document's line is a new version of it, and one dropped beside it is not", async ({ page, site }) => {
       await logIn(page, site)
       await toLibrary(page, "Dokumente")
       const before = await fileOf(site, PREISLISTE)
-      await library(page, "Dokumente").getByLabel("Neue Fassung für Preisliste").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
-      await expect(toast(page)).toContainText("online")
-      await library(page, "Dokumente").getByRole("link", { name: /^Preisliste/ }).click()
-
-      const file = page.getByRole("region", { name: "Datei" })
-      await expect(file).toContainText(/Online seit heute, \d\d:\d\d, anna/)
-      await expect(page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Deutsch" }).getByRole("textbox")).toHaveCount(1)
-      const earlier = file.getByRole("list", { name: "Frühere Fassungen" }).getByRole("listitem")
-      await expect(earlier).toHaveCount(1)
-      await expect(earlier.getByRole("link", { name: "Ansehen" })).toHaveAttribute("href", `/panel/api/media/${PREISLISTE}/file?name=${before}`)
-      await shot(page, "dokument", width)
-      await earlier.getByRole("button", { name: "Zurückholen" }).click()
-      await expect(toast(page)).toContainText("Die frühere Fassung ist wieder online")
+      const bytes = [...(await pdf(4))]
+      const drop = (target: string, name: string) =>
+        page.locator(target).first().evaluate(
+          (element, [data, called]) => {
+            const transfer = new DataTransfer()
+            transfer.items.add(new File([new Uint8Array(data)], called, { type: "application/pdf" }))
+            element.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }))
+          },
+          [bytes, name] as const,
+        )
+      await drop(`[data-file="${PREISLISTE}"] a`, "Preise 2027.pdf")
+      await expect(page.getByRole("figure", { name: "Neue Fassung" })).toContainText("Preise 2027.pdf")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
-      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toHaveText("Online")
+
+      await page.getByRole("button", { name: "Entwurf verwerfen" }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Verwerfen" }).click()
+      await expect(status(page)).toHaveText("Online")
+      await toLibrary(page, "Dokumente")
+      await drop(".lib-h", "Merkblatt.pdf")
+      await expect(page.getByRole("region", { name: "Datei" }).getByRole("heading", { level: 1 })).toHaveText("Merkblatt")
+      await expect(page.getByRole("region", { name: "Datei" })).toContainText("Auf keiner Seite.")
+    })
+
+    test("a message names its document and is gone at the next one", async ({ page, site }) => {
+      await logIn(page, site)
+      await documents(page, site, ["Altes Merkblatt", "Curriculum"])
+      await library(page, "Dokumente").getByRole("link", { name: /^Altes Merkblatt/ }).click()
+      await page.getByRole("button", { name: "Dokument löschen" }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Löschen", exact: true }).click()
+      await expect(toast(page)).toContainText("„Altes Merkblatt“ ist gelöscht und liegt im Papierkorb.")
+      await expect(library(page, "Dokumente")).toBeVisible()
+      await library(page, "Dokumente").getByRole("link", { name: /^Curriculum/ }).click()
+      await expect(page.getByRole("region", { name: "Datei" }).getByRole("heading", { level: 1 })).toHaveText("Curriculum")
+      await expect(toast(page)).toBeEmpty()
     })
 
     test("many documents go at once with their list entries, one a text links stays, and all come back", async ({ page, site }) => {
@@ -176,7 +271,7 @@ for (const width of [1440, 390]) {
       await library(page, "Fotos").getByRole("link", { name: /^Ein Laib Brot/ }).click()
       const file = page.getByRole("region", { name: "Datei" })
       const cuts = file.getByRole("list", { name: "So schneidet die Website zu" })
-      await expect(cuts.getByRole("listitem")).toHaveText(["Karte", "Karte am Handy", "Titelbild"])
+      await expect(cuts.getByRole("listitem")).toHaveText(["Karte", "Karte am Handy"])
 
       const photo = file.getByRole("button", { name: /^Was immer zu sehen sein soll/ })
       const box = await photo.boundingBox()
@@ -201,6 +296,23 @@ for (const width of [1440, 390]) {
       await expect(photo).toHaveAccessibleName(/25 % von links, 10 % von oben/)
       await file.getByRole("button", { name: "Zurück zur Mitte" }).click()
       await expect(photo).toHaveAccessibleName(/50 % von links, 50 % von oben/)
+    })
+
+    test("the word on a photo the page doesn't show stays while one types, so nothing below it moves", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      const word = "Auf dieser Seite selbst ist das Foto nicht zu sehen"
+      await expect(page.getByText(word)).toBeVisible()
+      const gone = await page.evaluateHandle((word) => {
+        const times = { count: 0 }
+        new MutationObserver(() => void (document.body.textContent.includes(word) || times.count++)).observe(document.body, { subtree: true, childList: true, characterData: true })
+        return times
+      }, word)
+      await page.getByRole("region", { name: "Formular" }).getByLabel("Titel").first().fill("Brotbackkurs am Abend")
+      await expect(status(page)).toContainText("Gespeichert")
+      await expect(page.locator("iframe").contentFrame().getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs am Abend")
+      await expect(page.getByText(word)).toBeVisible()
+      expect(await gone.evaluate(({ count }) => count)).toBe(0)
     })
 
     test("three photos are described one after the other and go online together", async ({ page, site }) => {

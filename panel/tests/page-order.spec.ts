@@ -143,7 +143,7 @@ test("a sorted Page can be deleted", async ({ page, site }) => {
   await page.getByRole("button", { name: "Seite löschen" }).click()
   await expect(page.getByText("Online, soll gelöscht werden")).toBeVisible()
   await page.getByRole("button", { name: "Seite löschen" }).click()
-  await expect(page.getByText("Die Seite ist gelöscht.")).toBeVisible()
+  await expect(page.getByText("ist gelöscht und liegt im Papierkorb.")).toBeVisible()
   expect((await page.request.get(`${site.url}/kontakt/`)).status()).toBe(410)
 })
 

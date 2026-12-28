@@ -8,6 +8,8 @@ import { type ReactNode, useContext, useMemo, useRef, useState } from "react"
 import { Grip } from "./Abschnitte.tsx"
 import { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
+import { Here } from "./Here.ts"
+import { Icon } from "./Icon.tsx"
 import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -89,6 +91,10 @@ export function PageList(props: Omit<ListProps, "current"> & {
   const folders = useMemo(() => PageTree.folders(Areas.others(areas, pages)), [areas, pages])
   const rare = folders.filter(PageTree.isRare)
   const { isOpen, isOnTheWay, toggle } = useFolders(props.account, pages.find((page) => page.id === current)?.path)
+  const look = (path: string) => {
+    registry.set(Here.placeAtom, isOpen(path) ? PageTree.parent(path) : path)
+    toggle(path)
+  }
   const [moved, setMoved] = useState<Moved | null>(null)
   const [asking] = useState(Latest.make)
 
@@ -142,7 +148,7 @@ export function PageList(props: Omit<ListProps, "current"> & {
           </ul>
         ) : (
           <>
-            <Siblings pages={pages} areas={areas} current={current} folders={folders.filter((folder) => !rare.includes(folder))} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={toggle} onMove={move} />
+            <Siblings pages={pages} areas={areas} current={current} folders={folders.filter((folder) => !rare.includes(folder))} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={look} onMove={move} />
             {rare.length > 0 && (
               <details className="rare" open={rare.some(({ page }) => page?.id === current)}>
                 <summary>
@@ -343,17 +349,18 @@ const day = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "U
 function PageLink(props: { readonly page: Api.PageSummary; readonly current: string | null; readonly depth?: number; readonly children?: ReactNode }) {
   const { page } = props
   // The date alone, as it is stored: a local time without a zone, which is never converted.
+  const mark = Visibility.mark(page)
   const date = page.date == null ? Number.NaN : Date.parse(`${page.date.slice(0, 10)}T00:00:00Z`)
   return (
     <a className="ri" href={`#/seiten/${page.id}`} data-last={page.id === props.current ? "" : undefined} style={indentOf(props.depth ?? 0)}>
       <span>{nameOf(page)}</span>
-      {page.path === "home" && page.title !== null && page.title !== nameOf(page) && <small className="ri-what">{page.title}</small>}
+      {page.title !== null && page.title !== nameOf(page) && <small className="ri-what">{page.title}</small>}
       {page.created === true && <span className="ri-new"> · neu</span>}
       {!Number.isNaN(date) && <small className="ri-date">{day.format(date)}</small>}
       {props.children}
-      {page.status !== "listed" && (
+      {mark !== undefined && (
         <small className="ri-draft">
-          <i className={page.status === "draft" ? "mk-gone" : "mk-link"} aria-hidden="true" /> {Visibility.mark(page)}
+          {page.status === "draft" && <i className="mk-gone" aria-hidden="true" />} {mark}
         </small>
       )}
       <DraftMark page={page} />
@@ -401,6 +408,11 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
                 </small>
               )}
             </PageLink>
+            {inside.length > 0 && page.created !== true && (
+              <a className="ri-plus" href={`#/seiten/neu/${folder.path}`} aria-label={`Neue Seite unter „${name}“`} title={`Neue Seite unter „${name}“`}>
+                <Icon name="plus" />
+              </a>
+            )}
             {inside.length > 0 && (
               <button className="ri-fold" {...toggle}>
                 {count}

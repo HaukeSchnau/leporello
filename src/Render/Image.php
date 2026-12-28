@@ -19,7 +19,10 @@ final readonly class Image implements \Stringable
     /** The width of the plain `src`, for browsers that read no `srcset`. */
     private const int SRC_WIDTH = 1600;
 
-    /** @param ?string $media the media ID the value names */
+    /**
+     * @param ?string $media the media ID the value names
+     * @param (\Closure(string): void)|null $onCut hears of each shape the photo is cut to
+     */
     public function __construct(
         public string $page,
         public string $field,
@@ -28,6 +31,7 @@ final readonly class Image implements \Stringable
         private ?Picture $picture,
         private ?File $file,
         private ?FieldTags $tags = null,
+        private ?\Closure $onCut = null,
     ) {}
 
     public function __toString(): string
@@ -110,6 +114,9 @@ final readonly class Image implements \Stringable
         $picture = $this->picture;
         if ($picture === null) {
             return '';
+        }
+        if ($crop !== null && $this->onCut !== null) {
+            ($this->onCut)((string) $crop->value);
         }
         $alt = $alt instanceof Text ? $alt->raw() : $alt ?? $picture->alt ?? '';
         $src = $picture->url;

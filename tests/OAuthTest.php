@@ -134,7 +134,7 @@ final class OAuthTest extends TestCase
         $text = self::text($page['body']);
         self::assertStringContainsString('claude.ai möchte auf backstube-moewe.test zugreifen.', $text);
         self::assertStringContainsString('Es nennt sich „Claude“.', $text);
-        self::assertStringContainsString('Es darf Seiten lesen und Änderungen vorschlagen. Jede Änderung gibst du im Panel frei.', $text);
+        self::assertStringContainsString('Es darf Seiten lesen und Änderungen vorschlagen. Jede Änderung gibst du selbst frei.', $text);
         self::assertStringContainsString('Veröffentlichen darf es nicht.', $text, 'Publish is never granted at consent.');
         self::assertStringContainsString('name="email"', $page['body']);
         self::assertStringContainsString('name="password"', $page['body']);
@@ -354,13 +354,13 @@ final class OAuthTest extends TestCase
         $unenrolled = $this->allow($this->authorization() + ['email' => self::EMAIL, 'password' => self::PASSWORD]);
         self::assertSame(403, $unenrolled['status'], $unenrolled['body']);
         self::assertArrayNotHasKey('location', $unenrolled['headers']);
-        self::assertStringContainsString('Richte dafür bitte zuerst im Panel deinen zweiten Nachweis ein.', $unenrolled['body']);
+        self::assertStringContainsString('Melde dich dafür bitte zuerst auf eurer Website unter /panel an und richte den zweiten Nachweis ein.', $unenrolled['body']);
 
         $this->logInAnna();
         $password = $this->allow($this->authorization() + ['email' => self::EMAIL, 'password' => self::PASSWORD]);
         self::assertSame(200, $password['status'], $password['body']);
         self::assertArrayNotHasKey('location', $password['headers'], 'The password alone sends no code back.');
-        self::assertStringContainsString('Code aus der Authenticator-App', $password['body']);
+        self::assertStringContainsString('Code aus der App auf deinem Handy', $password['body']);
         self::assertStringNotContainsString(self::PASSWORD, $password['body'], 'The second step carries the login, never the password.');
         $login = self::loginOf($password['body']);
         $panel = $this->request('GET', '/panel/api/pages', ['Cookie' => "leporello_session=$login"]);

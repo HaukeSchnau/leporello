@@ -8,7 +8,6 @@ import { Link } from "./Link.ts"
 import { Ticked, toggled } from "./Loeschen.tsx"
 import { PageTree } from "./PageTree.ts"
 import { type Choice, isUnused, Shelf, START, type View } from "./Shelf.tsx"
-import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
 
 /** What the person looks for among the documents, kept while they open one and come back. */
@@ -82,7 +81,7 @@ function Row(props: { readonly file: Api.MediaFile; readonly ticked: boolean; re
   const name = Link.fileName(file)
   const since = file.since == null ? "" : ` · Stand ${dayOf(file.since)}`
   return (
-    <li className="dk-row">
+    <li className="dk-row" data-file={file.id}>
       <label className="dk-tick">
         <input type="checkbox" aria-label={`${name} auswählen`} checked={props.ticked} onChange={(event) => props.onTicked(event.currentTarget.checked)} />
       </label>
@@ -92,19 +91,17 @@ function Row(props: { readonly file: Api.MediaFile; readonly ticked: boolean; re
           {Kind.of(file.type) !== "pdf" && `${Kind.short(file.type)} · `}
           {standsOn(file.uses ?? [])}
           {since}
-          {file.draft !== undefined && " · Entwurf"}
+          {file.draft !== undefined && " · Änderung noch nicht online"}
         </small>
       </a>
       <NewVersion file={file.id} type={file.type} name={name} controller={controller} />
-      <UploadList uploads={controller.uploads} place={Uploads.at(file.id, "$file")} />
     </li>
   )
 }
 
-/** One press and a file, and the new version is online wherever the old one stood. */
-export function NewVersion(props: { readonly file: string; readonly type: string; readonly name: string; readonly controller: Editor.Controller }) {
-  const place = Uploads.at(props.file, "$file")
-  const busy = useAtomValue(Uploads.uploadsAtom).some((upload) => upload.place === place && Uploads.isActive(upload))
+/** One press and a file, and the new version shows beside the one online, until the person publishes it for every Page. */
+export function NewVersion(props: { readonly file: string; readonly type: string; readonly name: string; readonly label?: string; readonly controller: Editor.Controller }) {
+  const busy = useAtomValue(Uploads.exchangingAtom(props.file))
   return (
     <label className="btn-sm img-up dk-new" data-busy={busy ? "" : undefined}>
       <input
@@ -115,10 +112,10 @@ export function NewVersion(props: { readonly file: string; readonly type: string
         onChange={(event) => {
           const chosen = event.currentTarget.files?.[0]
           event.currentTarget.value = ""
-          if (chosen !== undefined) props.controller.files.replace(chosen, props.file, place)
+          if (chosen !== undefined) props.controller.files.replace(chosen, { file: props.file, title: props.name })
         }}
       />
-      Neue Fassung
+      {props.label ?? "Neue Fassung"}
     </label>
   )
 }

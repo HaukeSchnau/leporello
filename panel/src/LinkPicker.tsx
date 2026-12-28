@@ -131,7 +131,7 @@ export function LinkPicker(props: {
         <TargetSearch
           tabs={tabs}
           label="Wohin soll der Link führen?"
-          placeholder="Suchen, oder eine Adresse eintippen"
+          placeholder="Suchen oder Adresse"
           start={kind !== null && kind !== "page" && kind !== "file" && value !== null ? Link.textOf(value) : ""}
           startTab={kind === "file" ? (file !== undefined && Kind.of(file.type) === "image" ? "photos" : "documents") : "pages"}
           typed={(text) => Targets.typed(text, value)}

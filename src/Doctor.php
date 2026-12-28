@@ -47,7 +47,8 @@ final readonly class Doctor
     /** A probe key older than this opens nothing, even if a run died before deleting it. */
     private const int KEY_LIFETIME = 60;
 
-    private const string NO_HTACCESS = 'Vor PHP läuft keine .htaccess, etwa bei nginx. ';
+    /** What a host without a `.htaccess` in front of PHP passes with. */
+    private const array FROM_PHP = ['ok' => true, 'servedBy' => 'php'];
 
     private const string UNREACHABLE = 'Der Server hat sich unter seiner eigenen Adresse nicht erreicht, deshalb ist das unbekannt.';
 
@@ -169,7 +170,7 @@ final readonly class Doctor
             'htaccessDeny' => $this->htaccessDeny(),
             'cache' => $this->cache($apacheTime !== null),
             'time' => $time,
-            'apacheZone' => $this->apacheZone($apacheTime),
+            'apacheZone' => $time['ok'] === null ? self::unknown(self::UNREACHABLE) : $this->apacheZone($apacheTime),
             'authorization' => $this->authorization(),
             'outboundHttps' => self::outboundHttps(),
             'pdfText' => self::pdfText($this->site),
@@ -332,7 +333,7 @@ final readonly class Doctor
 
         return !is_bool($excluded)
             ? self::unknown(self::UNREACHABLE)
-            : self::check($excluded, [], 'flock sperrt auf diesem Host nicht über Anfragen hinweg. Leporello sperrt die Website deshalb mit mkdir.');
+            : self::check($excluded, $excluded ? [] : ['fallback' => 'mkdir'], 'flock sperrt auf diesem Host nicht über Anfragen hinweg. Leporello sperrt die Website deshalb mit mkdir.');
     }
 
     /**
@@ -343,7 +344,7 @@ final readonly class Doctor
     private function link(): array
     {
         if (!function_exists('link')) {
-            return self::check(false, [], 'link() ist abgeschaltet. Leporello legt Einträge im Änderungsprotokoll deshalb mit fopen im Modus x an.');
+            return self::check(false, ['fallback' => 'fopen'], 'link() ist abgeschaltet. Leporello legt Einträge im Änderungsprotokoll deshalb mit fopen im Modus x an.');
         }
         $tmp = "{$this->site->content}/.changes/tmp";
         if (!is_dir($tmp)) {
@@ -374,14 +375,15 @@ final readonly class Doctor
 
     /**
      * Whether the web server answers a cached page itself. Where it doesn't, visitors still get every
-     * page, only slower, so nothing else would show it.
+     * page, only slower, so nothing else would show it. Without a `.htaccess` in front of PHP, as on
+     * nginx, nobody expects it to: every page comes from PHP, and that is no fault.
      *
      * @return HostCheck
      */
     private function cache(bool $throughHtaccess): array
     {
         if ($this->site->webspace === null) {
-            return self::unknown(self::NO_HTACCESS . 'Jede Seite kommt aus PHP.');
+            return self::FROM_PHP;
         }
         $folder = "{$this->site->webspace}/cache" . rtrim(self::CACHE_PROBE, '/');
         $page = hash('sha256', $this->key);
@@ -402,13 +404,14 @@ final readonly class Doctor
 
         return match (true) {
             $response === null => self::unknown(self::UNREACHABLE),
-            !$throughHtaccess => self::unknown(self::NO_HTACCESS . 'Jede Seite kommt aus PHP.'),
+            !$throughHtaccess => self::FROM_PHP,
             default => self::check($response === [200, $page], [], 'Der Webserver liefert keine Seiten aus dem HTML-Cache. Jeder Aufruf läuft über PHP, deshalb laden die Seiten langsamer.'),
         };
     }
 
     /**
-     * Whether a cache rule whose deadline has passed hands the request to PHP, as the wake-up needs.
+     * Whether a cache rule whose deadline has passed hands the request to PHP, as the wake-up needs. Without
+     * a `.htaccess` every visit reaches PHP, so what is due goes live with the next one.
      *
      * @return array{HostCheck, ?bool} the check, and whether Apache's clock reaches PHP: null without a `.htaccess` in front of PHP
      */
@@ -423,7 +426,7 @@ final readonly class Doctor
         }
         $answer = self::answer($response);
         if ($answer !== null && ($answer['htaccess'] ?? null) !== true) {
-            return [self::unknown(self::NO_HTACCESS . 'Geplante Änderungen gehen beim nächsten Aufruf über PHP live.'), null];
+            return [self::FROM_PHP, null];
         }
         $check = self::check($answer !== null, [], 'Der Webserver beachtet %{TIME} nicht und liefert Seiten nach ihrer Frist weiter aus dem Cache. Geplante Änderungen gehen erst beim nächsten Aufruf über PHP live, etwa durch einen Cron-Aufruf von /_leporello/tick.');
 
@@ -432,16 +435,17 @@ final readonly class Doctor
     }
 
     /**
-     * The zone PHP learned from Apache's `%{TIME}`, and whether it is the Site's zone or UTC.
+     * The zone PHP learned from Apache's `%{TIME}`, and whether it is the Site's zone or UTC. Without a
+     * `.htaccess` only PHP's clock counts, so no other zone can be wrong.
      *
-     * @param ?bool $apacheTime whether Apache's clock reaches PHP, from time()
+     * @param ?bool $apacheTime whether Apache's clock reaches PHP, from time(), null without a `.htaccess`
      * @return HostCheck
      */
     private function apacheZone(?bool $apacheTime): array
     {
         $zone = HtmlCache::of($this->site)?->apacheZone();
         if ($apacheTime === null || $zone === null) {
-            return self::unknown('Vor PHP läuft keine .htaccess, deshalb gibt es keine Zeitzone von Apache zu prüfen.');
+            return self::FROM_PHP;
         }
         if (!$apacheTime) {
             $name = $zone->zone->getName();

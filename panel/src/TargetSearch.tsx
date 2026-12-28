@@ -8,6 +8,8 @@ export interface Option {
   readonly id: string
   readonly title: string
   readonly detail?: string | undefined
+  /** The words around what was found, where every second part is a match. */
+  readonly excerpt?: ReadonlyArray<string> | undefined
   readonly picture?: string | undefined
   /** Stands where a picture would. */
   readonly icon?: IconName | undefined
@@ -36,6 +38,9 @@ export function TargetSearch<O extends Option = Option>(props: {
   /** Takes what was typed as the person goes on to something else. The search closes once their press is over. */
   readonly onLeave?: (option: O) => void
   readonly onClose: () => void
+  readonly onQuery?: (query: string) => void
+  /** What to say below the list in place of how many there are, such as that more is on its way. */
+  readonly note?: string | undefined
   /** What the button that closes it says. */
   readonly close?: string
 }) {
@@ -94,6 +99,7 @@ export function TargetSearch<O extends Option = Option>(props: {
           value={query}
           onChange={(event) => {
             setQuery(event.currentTarget.value)
+            props.onQuery?.(event.currentTarget.value)
             setAt(0)
           }}
           onKeyDown={onKeyDown}
@@ -129,13 +135,14 @@ export function TargetSearch<O extends Option = Option>(props: {
             <span className="lk-t">
               <span>{option.title}</span>
               {option.detail !== undefined && <small>{option.detail}</small>}
+              {option.excerpt !== undefined && <small className="tg-ex">{option.excerpt.map((part, at) => (at % 2 === 1 ? <mark key={at}>{part}</mark> : part))}</small>}
             </span>
           </button>
           </Fragment>
         ))}
       </div>
       <span className="hint" role="status">
-        {options.length === 0 ? "Nichts passt dazu." : all.length > SHOWN ? `${SHOWN} von ${all.length.toLocaleString("de-DE")}. Tipp weiter, um sie einzugrenzen.` : ""}
+        {props.note !== undefined ? props.note : options.length === 0 ? "Nichts passt dazu." : all.length > SHOWN ? `${SHOWN} von ${all.length.toLocaleString("de-DE")}. Tipp weiter, um sie einzugrenzen.` : ""}
       </span>
     </div>
   )

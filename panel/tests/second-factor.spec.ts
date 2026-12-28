@@ -49,11 +49,11 @@ const linkOnSheet = async (page: Page) => {
 
 /** Sets up an authenticator app where the screen offers it, and gives its secret. */
 const setUpApp = async (page: Page, site: Site) => {
-  await page.getByRole("button", { name: "Authenticator-App einrichten" }).click()
-  await expect(page.getByRole("img", { name: "QR-Code für die Authenticator-App" })).toBeVisible()
+  await page.getByRole("button", { name: "Code vom Handy einrichten" }).click()
+  await expect(page.getByRole("img", { name: "QR-Code für dein Handy" })).toBeVisible()
   const secret = (await page.getByLabel("Schlüssel").textContent())?.replaceAll(" ", "") ?? ""
   expect(secret).toMatch(/^[A-Z2-7]{32}$/)
-  await page.getByLabel("Code aus der App").fill(await site.code(secret))
+  await page.getByLabel("Sechs Ziffern vom Handy").fill(await site.code(secret))
   await page.getByRole("button", { name: "Bestätigen" }).click()
   return secret
 }
@@ -65,18 +65,22 @@ for (const width of [1440, 390]) {
     test.describe("an admin without a second factor", () => {
       test.use({ enrolled: false })
 
-      test("hears why it takes one, that this device can't, and sets up the app; a wrong code gets the uniform failure", async ({ page, site }) => {
+      test("on a computer without a fingerprint reader hears why it takes one and sets up their phone; a wrong code gets the uniform failure", async ({ page, site }) => {
         await logIn(page, site, EMAIL, PASSWORD)
         await expect(page.getByRole("heading", { name: "Noch ein Schritt, dann bist du drin" })).toBeVisible()
-        await expect(page.getByText("So kommt niemand hinein, der bloß dein Passwort kennt.")).toBeVisible()
-        await expect(page.getByText("Dieses Gerät kann das nicht")).toBeVisible()
+        await expect(page.getByText("bestätigst du jede Anmeldung mit etwas, das nur du hast: deinem Handy.")).toBeVisible()
         await expect(page.getByRole("button", { name: "Dieses Gerät verwenden" })).toHaveCount(0)
         await page.getByText("Was, wenn ich mein Handy verliere?").click()
-        await expect(page.getByText("Dann gibt dir jemand anderes, der Zugänge verwaltet, ein neues Blatt")).toBeVisible()
+        await expect(page.getByText("Dann druckt dir jemand anderes, der Zugänge verwaltet, einen QR-Code aus.")).toBeVisible()
         await shot(page, "nachweis-nur-app")
         await expect(places(page)).toHaveCount(0)
         expect((await page.request.get(`${site.url}/panel/api/pages`)).status(), "No privilege before the second factor.").toBe(403)
 
+        await page.getByRole("button", { name: "Code vom Handy einrichten" }).click()
+        await expect(page.getByRole("listitem").filter({ hasText: "iPhone" })).toContainText("„Passwörter“")
+        await expect(page.getByRole("listitem").filter({ hasText: "Android" })).toContainText("„Google Authenticator“")
+        await shot(page, "nachweis-code")
+        await page.reload()
         const secret = await setUpApp(page, site)
         await expect(places(page)).toBeVisible()
 
@@ -85,20 +89,20 @@ for (const width of [1440, 390]) {
         await expect(page.getByRole("heading", { name: "Anmeldung bestätigen" })).toBeVisible()
         await shot(page, "anmeldung-bestaetigen")
         const wrong = page.waitForResponse((response) => response.url().endsWith("/panel/api/login/totp"))
-        await page.getByLabel("Code aus der Authenticator-App").fill(totp(secret, Math.floor(Date.now() / 30_000) + 5))
+        await page.getByLabel("Code aus der App auf deinem Handy").fill(totp(secret, Math.floor(Date.now() / 30_000) + 5))
         await page.getByRole("button", { name: "Bestätigen" }).click()
         const answer = await wrong
         expect([answer.status(), await answer.text()]).toEqual([401, '{"error":"Der Code stimmt nicht."}'])
         await expect(page.getByRole("alert")).toContainText("Der Code stimmt nicht.")
         await expect(places(page)).toHaveCount(0)
 
-        await page.getByLabel("Code aus der Authenticator-App").fill(await site.code(secret))
+        await page.getByLabel("Code aus der App auf deinem Handy").fill(await site.code(secret))
         await page.getByRole("button", { name: "Bestätigen" }).click()
         await expect(places(page)).toBeVisible()
       })
 
       test("takes the device's own way in one press, and hears that a second one is worth it", async ({ page, site }) => {
-        await withFingerprint(page)
+        const { cdp, authenticatorId } = await withFingerprint(page)
         await logIn(page, site, EMAIL, PASSWORD)
         const own = page.getByRole("button", { name: "Dieses Gerät verwenden" })
         await expect(own).toBeVisible()
@@ -106,14 +110,20 @@ for (const width of [1440, 390]) {
         await own.click()
         await expect(places(page)).toBeVisible()
 
-        await openOwn(page, "Gesicht, Fingerabdruck und App")
+        await openOwn(page, "Gesicht, Fingerabdruck und Handy")
         await expect(page.getByText("Du hast erst einen Weg eingerichtet.")).toBeVisible()
         await shot(page, "eigener-nachweis")
         await page.getByRole("button", { name: "Entfernen", exact: true }).click()
         await expect(page.getByRole("alert")).toContainText("Du verwaltest Zugänge, deshalb bleibt mindestens ein zweiter Nachweis.")
 
+        // A computer that can't reach the phone: asking again would never help, so the screen says what does.
         await logOut(page)
         await logIn(page, site, EMAIL, PASSWORD)
+        await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false })
+        await page.getByRole("button", { name: "Mit Gesicht, Fingerabdruck oder PIN" }).click()
+        await expect(page.getByText("Klappt es an diesem Computer nicht, melde dich am Handy an")).toBeVisible()
+        await shot(page, "nachweis-geht-hier-nicht")
+        await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true })
         await page.getByRole("button", { name: "Mit Gesicht, Fingerabdruck oder PIN" }).click()
         await expect(places(page)).toBeVisible()
       })
@@ -123,7 +133,7 @@ for (const width of [1440, 390]) {
       const { cdp, authenticatorId } = await withFingerprint(page)
       await site.createEditor(BEN, BENS_PASSWORD)
       await logIn(page, site, BEN, BENS_PASSWORD)
-      await openOwn(page, "Gesicht, Fingerabdruck und App")
+      await openOwn(page, "Gesicht, Fingerabdruck und Handy")
 
       await page.getByRole("button", { name: "Dieses Gerät einrichten" }).click()
       await expect(page.getByRole("list", { name: "Deine Geräte" }).getByRole("listitem")).toHaveText([/^Eingerichtet am /])
@@ -172,14 +182,14 @@ for (const width of [1440, 390]) {
       await ben.getByRole("button", { name: "Handy verloren" }).click()
       await expect(dialog(page)).toContainText("Ben wird sofort überall abgemeldet.")
       await dialog(page).getByLabel("Dein Passwort").fill("Falsches Passwort 1")
-      await dialog(page).getByLabel("Code aus der Authenticator-App").fill("000000")
+      await dialog(page).getByLabel("Code aus der App auf deinem Handy").fill("000000")
       await dialog(page).getByRole("button", { name: "Sofort zurücksetzen" }).click()
       await expect(dialog(page).getByRole("alert")).toContainText("Dein Passwort stimmt nicht.")
       await shot(page, "handy-verloren")
       expect((await lost.request.get(`${site.url}/panel/api/session`)).status(), "Without proof nothing happens.").toBe(200)
 
       await dialog(page).getByLabel("Dein Passwort").fill(PASSWORD)
-      await dialog(page).getByLabel("Code aus der Authenticator-App").fill(await site.code())
+      await dialog(page).getByLabel("Code aus der App auf deinem Handy").fill(await site.code())
       await dialog(page).getByRole("button", { name: "Sofort zurücksetzen" }).click()
       const link = await linkOnSheet(page)
       expect((await lost.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
@@ -200,3 +210,23 @@ for (const width of [1440, 390]) {
     })
   })
 }
+
+test.describe("an admin whose only device is the phone", () => {
+  test.use({ enrolled: false, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test("opens the app from the screen, since nobody can scan the phone they hold", async ({ page, site }) => {
+    await logIn(page, site, EMAIL, PASSWORD)
+    await page.getByRole("button", { name: "Code vom Handy einrichten" }).click()
+    const app = page.getByRole("link", { name: "In der App öffnen" })
+    await expect(app).toHaveAttribute("href", /^otpauth:\/\/totp\//)
+    const code = page.getByRole("img", { name: "QR-Code für dein Handy" })
+    await expect(code).toBeHidden()
+    await shot(page, "nachweis-am-handy")
+    await page.getByText("Mit einem anderen Gerät scannen").click()
+    await expect(code, "A large touch screen is no phone, and its person scans it.").toBeVisible()
+    const secret = (await page.getByLabel("Schlüssel").textContent())?.replaceAll(" ", "") ?? ""
+    await page.getByLabel("Sechs Ziffern vom Handy").fill(await site.code(secret))
+    await page.getByRole("button", { name: "Bestätigen" }).click()
+    await expect(places(page)).toBeVisible()
+  })
+})

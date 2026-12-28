@@ -29,8 +29,17 @@ final readonly class Accounts
     /** bcrypt reads no further, so a longer password would match on its first 72 bytes alone. */
     private const int MAX_PASSWORD_BYTES = 72;
 
-    /** The admin hands the link over by hand, so it outlasts a weekend, but not by much. */
-    public const int LINK_SECONDS = 72 * 3600;
+    /** An invitation waits in a pigeonhole over the holidays, and opens an account that is still empty. */
+    public const int INVITE_SECONDS = 30 * 86400;
+
+    /** A new password for an account in use: over a break of two weeks, and no longer than that. */
+    public const int PASSWORD_SECONDS = 14 * 86400;
+
+    /** Whoever lost their phone waits for the link, and it opens an account in use without anything else. */
+    public const int RECOVER_SECONDS = 72 * 3600;
+
+    /** A console keeps the link it printed where others may read it. */
+    public const int CONSOLE_SECONDS = 72 * 3600;
 
     /** A reset link waits in a mailbox that someone else may read later, so it lasts only for the reset. */
     public const int RESET_SECONDS = 30 * 60;
@@ -118,20 +127,21 @@ final readonly class Accounts
      *
      * @param 'admin'|'editor' $role
      * @param ?string $name what the admin calls the person, until they say it themselves
+     * @param int $seconds how long the link lasts
      * @return array{AccountEntry, PasswordLink}
      * @throws AccountError when the address is no address or already has an account
      */
-    public function invite(string $email, string $role, ?string $name = null): array
+    public function invite(string $email, string $role, ?string $name = null, int $seconds = self::INVITE_SECONDS): array
     {
         $email = self::address($email);
 
-        return $this->locked(function () use ($email, $role, $name): array {
+        return $this->locked(function () use ($email, $role, $name, $seconds): array {
             foreach ($this->all() as $record) {
                 if ($record->email === $email) {
                     throw new AccountTaken('This address already has an account.');
                 }
             }
-            $link = PasswordLink::mint(self::LINK_SECONDS);
+            $link = PasswordLink::mint($seconds);
             $record = (object) [
                 'id' => Ids::new('us'),
                 'email' => $email,
@@ -177,21 +187,34 @@ final readonly class Accounts
      * A new password link for the account, which voids the ones before. Until it is used, the old
      * password keeps working.
      *
+     * @param ?int $seconds how long it lasts, null for as long as what it opens allows
      * @return ?array{AccountEntry, PasswordLink} null when there is no such account
      * @throws AccountError for a disabled account
      */
-    public function newLink(string $id): ?array
+    public function newLink(string $id, ?int $seconds = null): ?array
     {
-        $link = PasswordLink::mint(self::LINK_SECONDS);
-        $entry = $this->change($id, static function (\stdClass $record) use ($link): \stdClass {
-            if (is_string($record->disabledAt ?? null)) {
-                throw new AccountError('A disabled account gets no password link. Enable it first.');
-            }
+        $link = null;
+        $entry = $this->change($id, static function (\stdClass $record) use (&$link, $seconds): \stdClass {
+            $link = PasswordLink::mint($seconds ?? match (self::status($record)) {
+                'disabled' => throw new AccountError('A disabled account gets no password link. Enable it first.'),
+                'active' => self::PASSWORD_SECONDS,
+                'invited' => isset($record->recovered) ? self::RECOVER_SECONDS : self::INVITE_SECONDS,
+            });
 
             return (object) [...(array) $record, 'passwordLink' => $link->stored(), 'resetLink' => null];
         });
 
-        return $entry === null ? null : [$entry, $link];
+        return $entry === null || $link === null ? null : [$entry, $link];
+    }
+
+    /**
+     * Voids the password link an admin made. What the account has stays as it is.
+     *
+     * @return ?AccountEntry null when there is no such account
+     */
+    public function endLink(string $id): ?AccountEntry
+    {
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'passwordLink' => null]);
     }
 
     /**
@@ -206,7 +229,7 @@ final readonly class Accounts
      */
     public function recover(string $id, string $by): ?array
     {
-        $link = PasswordLink::mint(self::LINK_SECONDS);
+        $link = PasswordLink::mint(self::RECOVER_SECONDS);
         $entry = $this->change($id, static function (\stdClass $record) use ($link, $by): \stdClass {
             if (self::status($record) !== 'active') {
                 throw new AccountError('Only an active account has something to recover.');
@@ -564,11 +587,14 @@ final readonly class Accounts
     private static function entry(\stdClass $record): AccountEntry
     {
         $recovered = $record->recovered ?? null;
+        $factors = self::factorsOf($record);
 
         return new AccountEntry(
             self::account($record),
             self::status($record),
             is_string($record->createdAt ?? null) ? $record->createdAt : null,
+            PasswordLink::expiry($record->passwordLink ?? null),
+            self::status($record) === 'active' && $record->role === 'admin' && !$factors->totp && $factors->passkeys === [],
             $recovered instanceof \stdClass && is_string($recovered->at ?? null) && is_string($recovered->by ?? null) ? ['at' => $recovered->at, 'by' => $recovered->by] : null,
         );
     }

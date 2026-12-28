@@ -83,7 +83,7 @@ final class TemplateReachTest extends TestCase
         $this->assertShows('/termine/brotbackkurs/', ['Ziel: /termine/fest/ Fest um 18:00.', 'Datei:  , , .']);
 
         $link('cs_01JFQ8M3XK7T9V2B5N4R6W8Y03', self::FEST . '#einlass', self::PDF);
-        $url = '/media/' . self::PDF . '/0c57c5334ee55103.pdf';
+        $url = '/media/' . self::PDF . '/0c57c5334ee55103/Preisliste.pdf';
         $this->assertShows('/termine/brotbackkurs/', ["Ziel: $url Preisliste.", 'Datei: PDF 1 KB, 218, .']);
 
         $link('cs_01JFQ8M3XK7T9V2B5N4R6W8Y05', self::PDF, 'pg_01JFQ9GANZWEG0000000000000');
