@@ -30,7 +30,7 @@ const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 const bild = (page: Page) => formular(page).getByRole("group", { name: /^Bild/ })
 const description = (page: Page) => bild(page).getByRole("textbox", { name: "Beschreibung (Pflichtfeld)" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const publishButton = (page: Page) => page.getByRole("button", { name: "Veröffentlichen" })
+const publishButton = (page: Page) => page.getByRole("button", { name: "Veröffentlichen", exact: true })
 
 const openTitelbild = async (page: Page) => {
   await open(page, "Backstube Möwe")
@@ -86,12 +86,12 @@ for (const width of [1440, 390]) {
       // Once online, it stands where it can be changed.
       await expect(description(page)).toHaveValue(DESCRIPTION)
 
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
       await expect(asks.getByRole("listitem")).toHaveText([/^Bild im Abschnitt „.+“: „dinkelbrot“ statt Foto ohne Titel$/, `Beschreibung beim Foto „dinkelbrot“: „${DESCRIPTION}“, vorher leer`])
       await shot(page, "revert-asks", width)
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      await expect(status(page)).toContainText("Zurückgenommen.")
       expect(await live(site)).toBe(before)
       expect(await alt(site, file)).toBeNull()
     })

@@ -15,6 +15,7 @@ import { PageTree } from "./PageTree.ts"
 import { PdfPage } from "./PdfPage.tsx"
 import { PhotoPoint } from "./PhotoPoint.tsx"
 import { Player, Thumb } from "./Player.tsx"
+import { Press } from "./Press.tsx"
 import { TranslationInput } from "./Uebersetzung.tsx"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
@@ -74,6 +75,11 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
   const next = media.next !== null && Predicate.hasProperty(drafted, "name") && drafted.name === media.next.version.name ? media.next : null
   const earlier = media.versions.filter((entry) => entry !== current && entry.version.name !== next?.version.name)
   const exchanged = { file, title: name }
+  // The day a version went is always known, and the day it came is not when the file was there before the history.
+  const onlineUntil = (entry: (typeof media.versions)[number]) => {
+    const end = media.versions[media.versions.indexOf(entry) - 1]?.at ?? null
+    return end === null ? "Älteste Fassung" : `Online bis ${When.said(end)}`
+  }
   useDrop(([chosen]) => chosen !== undefined && !props.deleting && controller.files.replace(chosen, exchanged))
 
   return (
@@ -138,7 +144,7 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
       )}
       <h2 className="fld-l media-h">{next === null || media.uses.length === 0 ? "Steht auf" : "Wird mit „Veröffentlichen“ ausgetauscht auf"}</h2>
       {media.uses.length === 0 ? (
-        <p className="hint">Auf keiner Seite.</p>
+        <p className="hint">Auf keiner Seite. Wer die Adresse der Datei kennt, kann sie trotzdem öffnen.</p>
       ) : (
         <ul className="media-uses" aria-label="Steht auf">
           {media.uses.map((use) => (
@@ -156,18 +162,18 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
               <li key={entry.version.name}>
                 {kind === "image" && <Thumb type={entry.version.type} src={entry.thumbnail} />}
                 <span className="fv-t">
-                  {entry.called ?? (entry.at === null ? "Von Anfang an dabei" : since(entry))}
+                  {entry.called ?? onlineUntil(entry)}
                   <small className="hint">
                     {Kind.measures(entry.version)}
-                    {entry.called !== null && entry.at !== null && `, ${since(entry)}`}
+                    {entry.called !== null && `, ${onlineUntil(entry)}`}
                   </small>
                 </span>
                 <a className="chipbtn" href={entry.url} target="_blank" rel="noreferrer">
                   Ansehen
                 </a>
-                <button className="chipbtn" type="button" onClick={() => void controller.files.bringBack(exchanged, entry.version)}>
+                <Press className="chipbtn" onPress={() => controller.files.bringBack(exchanged, entry.version)}>
                   Zurückholen
-                </button>
+                </Press>
               </li>
             ))}
           </ul>

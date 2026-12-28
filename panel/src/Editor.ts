@@ -161,6 +161,9 @@ export const clickedAtom = Atom.make<Clicked>(null).pipe(Atom.keepAlive)
 export const addedAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
 export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
+/** What a press is doing to the open record until the server has answered, for the bar to say at once. */
+export type Doing = "publish" | "plan" | "revert" | "offline" | "online" | "discard"
+export const doingAtom = Atom.make<Doing | null>(null).pipe(Atom.keepAlive)
 /**
  * The Field paths and draft keys the person has left once, or was led to: only there does the card say what is
  * wrong. What someone is about to write is no mistake yet.
@@ -539,7 +542,30 @@ export const movedAtom = Atom.make((get) => editing(get(openAtom))?.moved ?? [])
 
 export const revertAtom = Atom.make((get) => editing(get(openAtom))?.revert ?? null)
 
-export const outcomeAtom = Atom.make((get) => editing(get(openAtom))?.outcome ?? null)
+/** What the last act did, until the next edit: once the person has gone on, taking that back is for the history. */
+export const outcomeAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  return open === undefined || Draft.canUndo(open.draft) || Draft.canRedo(open.draft) ? null : open.outcome
+})
+
+/** The photos that the draft, or what was published from it just now, put on the Page and that have no description. */
+const undescribedAtom = Atom.make((get): ReadonlyArray<AltText.Photo> => {
+  const open = editing(get(openAtom))
+  const library = get(Library.libraryAtom)
+  if (open === undefined || open.media !== null || library.kind !== "loaded" || Draft.deletes(open.draft)) return []
+  const outcome = get(outcomeAtom)
+  const { values, before } = outcome?.kind === "published" ? outcome.draft.draft : open.draft
+  const had = new Set(AltText.photos(open, before).map(({ file }) => file))
+  const says = (file: string) => {
+    const key = AltText.key(file)
+    return (key in open.draft.values ? open.draft.values[key] : Library.alt(library, file)) ?? ""
+  }
+  const seen = new Set<string>()
+  return AltText.photos(open, values).filter(({ file }) => !had.has(file) && says(file) === "" && seen.size < seen.add(file).size)
+})
+export const undescribedCountAtom = Atom.make((get) => get(undescribedAtom).length)
+/** Where the first of them is. */
+export const undescribedPathAtom = Atom.make((get) => get(undescribedAtom)[0]?.path ?? null)
 
 export const daysAtom = Atom.make((get) => editing(get(openAtom))?.days ?? null)
 
@@ -1483,10 +1509,28 @@ export const make = (options: {
     return true
   }
 
+  /** Runs what a press asks for, and nothing while another one runs. The bar says what it is from the first moment. */
+  const doing = async <A>(what: Doing, work: () => Promise<A>): Promise<A | undefined> => {
+    if (registry.get(doingAtom) !== null) return undefined
+    registry.set(doingAtom, what)
+    try {
+      return await work()
+    } finally {
+      registry.set(doingAtom, null)
+    }
+  }
+
   /** What the button in the bar does: puts the draft online, and with it a Page that is not. */
   const publish = async (): Promise<void> => {
+    const open = current()
+    if (open === undefined || showObstacles()) return
+    const deletes = Draft.deletes(open.draft)
+    await doing(!deletes && open.live !== null && open.live !== "draft" && open.draft.values["$status"] === "draft" ? "offline" : "publish", putDraftOnline)
+  }
+
+  const putDraftOnline = async (): Promise<void> => {
     const before = current()
-    if (before === undefined || showObstacles()) return
+    if (before === undefined) return
     const status = Online.published(before.live, before.draft.values["$status"], before.cameFrom)
     if (!Draft.deletes(before.draft) && !Draft.equal(status, before.draft.values["$status"] ?? null) && "$status" in before.draft.values)
       registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), "$status", status))))
@@ -1514,7 +1558,13 @@ export const make = (options: {
       const published = { kind: "published", id: result.success, at: Date.now(), draft: { ...target, outcome: null } } as const
       // What was typed since was typed on what just went online, so it is no conflict with it.
       const onLive = (draft: Draft) => Draft.published(draft, target.draft)
-      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, draft: onLive(editing.draft) })))
+      // It is online now, so the bar says so, though what else changed by that is still to be read. A new Page is more than its draft.
+      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => {
+        const draft = onLive(editing.draft)
+        // Reading the record again forgets its steps too, unless the person has typed on.
+        return { ...editing, draft: Draft.count(draft) === 0 ? Draft.withoutSteps(draft) : draft, outcome: target.created ? null : published }
+      }))
+      if (!target.created) registry.set(doingAtom, null)
       updateLeft(target.page, onLive)
       if (here()) {
         await open(target.page)
@@ -1534,7 +1584,7 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        if (here() && tryNextAddress(target, result.failure.problems)) return publish()
+        if (here() && tryNextAddress(target, result.failure.problems)) return putDraftOnline()
         return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Offline":
         return registry.set(noticeAtom, "Veröffentlichen hat nicht geklappt. Versuch es gleich noch einmal.")
@@ -1542,7 +1592,7 @@ export const make = (options: {
   }
 
   /** Takes the open Page off the Website at once. What waits in the draft goes on waiting. */
-  const takeOffline = async () => {
+  const takeOffline = () => doing("offline", async () => {
     clearTimeout(timer)
     const here = look()
     await flush()
@@ -1559,7 +1609,7 @@ export const make = (options: {
       if (id !== null) registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "offline", id } })))
     }
     options.onPublished()
-  }
+  })
 
   /** Has the draft take the Page off the Website, for a schedule to do it at its time, or no more. */
   const planOffline = (plans = true) => {
@@ -1571,21 +1621,23 @@ export const make = (options: {
    * Schedules the draft to go live at `start` and back at `end`, on the Site's wall clock. The answer
    * is what to tell the person at the times they entered, or null when there is nothing to say there.
    */
-  const publishLater = async (start: string | null, end: string | null): Promise<string | null> => {
+  const publishLater = async (start: string | null, end: string | null): Promise<string | null> => (await doing("plan", () => plan(start, end))) ?? null
+
+  const plan = async (start: string | null, end: string | null): Promise<string | null> => {
     const before = current()
     const status = before === undefined ? null : Online.published(before.live, before.draft.values["$status"], before.cameFrom)
     if (before !== undefined && !Draft.deletes(before.draft) && "$status" in before.draft.values && !Draft.equal(status, before.draft.values["$status"] ?? null))
       registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), "$status", status))))
     const target = await ready()
     if (target === undefined) return null
-    if (target.kind === "unsaved") return `Noch nicht eingeplant. ${target.why}`
+    if (target.kind === "unsaved") return `Noch nicht geplant. ${target.why}`
     const moved = "Jemand hat inzwischen Felder deines Entwurfs geändert. Entscheide zuerst, welche Fassung gilt."
     if (target.kind === "moved") return moved
     const here = look()
     const result = await putOnline(Api.schedulePublish({ csrf, page: target.page, seen: Draft.seen(target.draft), start, end }))
     if (Result.isSuccess(result)) {
       options.onPublished()
-      const notice = "Eingeplant. Deine Änderungen gehen von selbst online."
+      const notice = "Geplant. Deine Änderungen gehen von selbst online."
       // What was typed since was typed on the set that is scheduled now, so it is a new draft.
       updateLeft(target.page, Draft.scheduled)
       if (!here()) {
@@ -1617,9 +1669,9 @@ export const make = (options: {
       case "Api.Refused":
         return result.failure.message
       case "Api.Invalid":
-        return `Einplanen ging nicht: ${listed(current(), result.failure.problems)}`
+        return `Das ließ sich nicht planen: ${listed(current(), result.failure.problems)}`
       case "Api.Offline":
-        return "Einplanen hat nicht geklappt. Versuch es gleich noch einmal."
+        return "Das hat nicht geklappt. Versuch es gleich noch einmal."
     }
   }
 
@@ -1667,15 +1719,15 @@ export const make = (options: {
   }
 
   /**
-   * "Rückgängig": takes the last Publish back, or the one the history names as `earlier`, through a Change set that
+   * Takes the last Publish back, or the one the history names as `earlier`, through a Change set that
    * reverts it, or resolves and publishes the revert that conflicted.
    */
-  const revert = async (choices?: ReadonlyArray<Api.Choice>, earlier?: string) => {
+  const revert = (choices?: ReadonlyArray<Api.Choice>, earlier?: string) => doing(earlier === undefined && choices === undefined && current()?.outcome?.kind === "offline" ? "online" : "revert", async () => {
     const target = current()
     const id = earlier ?? target?.revert?.reverts ?? (target?.outcome?.kind === "published" || target?.outcome?.kind === "offline" ? target.outcome.id : undefined)
     if (target === undefined || id === undefined) return
     const here = look()
-    const result = await run(Api.revert({ csrf, page: target.page, id, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
+    const result = await run(Api.revert({ csrf, page: target.page, id, alone: earlier !== undefined, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
     if (Result.isSuccess(result)) {
       if (here()) {
         await open(target.page)
@@ -1694,12 +1746,12 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        return registry.set(noticeAtom, `Rückgängig ging nicht: ${listed(current(), result.failure.problems)}`)
+        return registry.set(noticeAtom, `Zurücknehmen ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Stale":
       case "Api.Offline":
-        return registry.set(noticeAtom, "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
+        return registry.set(noticeAtom, "Zurücknehmen hat nicht geklappt. Versuch es gleich noch einmal.")
     }
-  }
+  })
 
   /** "Rückgängig" for a Page the last Publish deleted: the Page comes back, and the panel opens it. */
   const revertGone = async () => {
@@ -1716,7 +1768,7 @@ export const make = (options: {
     noLonger.delete(gone.page)
     options.onPublished()
     const media = gone.page.startsWith("md_")
-    const notice = `Rückgängig gemacht. ${media ? "Die Datei" : "Die Seite"} ist wieder da.`
+    const notice = `${media ? "Die Datei" : "Die Seite"} ist wieder da.`
     if (!here()) return registry.set(noticeAtom, notice)
     // The route opens the record; the notice waits for it.
     arriving = notice
@@ -1981,7 +2033,7 @@ export const make = (options: {
   }
 
   /** Discards the draft, or a new Page before it ever went live, and says so with the way back. */
-  const discard = async () => {
+  const discard = () => doing("discard", async () => {
     const here = look()
     // What the server can take is on it first, so the way back brings it too.
     await flush()
@@ -2006,7 +2058,7 @@ export const make = (options: {
     options.onPublished()
     if (here()) await open(target.page, notice)
     else registry.set(noticeAtom, notice)
-  }
+  })
 
   /** Has the draft back that was discarded last, as it was. */
   const restoreDiscarded = async () => {

@@ -46,7 +46,7 @@ for (const width of [1440, 390]) {
       await page.getByRole("region", { name: "Formular" }).evaluate((card) => card.scrollWidth <= card.clientWidth || Promise.reject(new Error("The card scrolls sideways")))
       await expect(list.getByRole("textbox"), "The other items stay closed.").toHaveCount(3)
       await expect(status(page)).toContainText("Gespeichert")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       const zeiten = JSON.parse(await site.read("content/backstube/page.json")).fields.inhalt[1].fields.zeiten
       expect(zeiten.map((item: { fields: { tage: string } }) => item.fields.tage)).toEqual([long, "Mo–Fr", "So"])

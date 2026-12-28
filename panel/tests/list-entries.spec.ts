@@ -32,7 +32,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const publish = async (page: Page) => {
   await expect(status(page)).toContainText("Gespeichert")
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("online")
 }
 

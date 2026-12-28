@@ -16,7 +16,7 @@ const openKurs = async (page: Page, site: Site) => {
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -187,7 +187,7 @@ for (const width of [1440, 390]) {
       await page.unroute("**/panel/api/pages/*/change-set")
       await raum.fill("Speicher")
       await saved(page)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByText("Veröffentlichen ging nicht: „Raum“: Bitte füll dieses Feld aus.")).toBeVisible()
     })
 
@@ -203,13 +203,13 @@ for (const width of [1440, 390]) {
       await formular.getByLabel("Raum", { exact: true }).blur()
       await expect(status(page)).toContainText("Noch nicht alles gespeichert")
       expect(await changes(page)).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(email, "The press leads to what is wrong.").toBeFocused()
 
       await email.fill("anna@backstube.test")
       await email.blur()
       await expect(email).toHaveAccessibleDescription("")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeEnabled()
+      await expect(page.getByRole("button", { name: "Veröffentlichen", exact: true })).toBeEnabled()
     })
 
     test("clearing an optional select stores null, and so does emptying a list", async ({ page, site }) => {

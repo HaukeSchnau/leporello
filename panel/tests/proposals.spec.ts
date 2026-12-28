@@ -25,7 +25,7 @@ const openReview = async (page: Page, site: Site, reviewUrl: string) => {
 
 const review = (page: Page) => page.getByRole("region", { name: "Vorschlag", exact: true })
 const change = (page: Page, label: string) => review(page).getByRole("group", { name: label, exact: true })
-const accept = (page: Page) => page.getByRole("button", { name: "Freigeben" })
+const accept = (page: Page) => page.getByRole("button", { name: /veröffentlichen$/i })
 const preview = (page: Page) => page.frameLocator('iframe[title="Vorschau der Seite"]')
 
 for (const width of [390, 1440]) {
@@ -89,7 +89,7 @@ for (const width of [390, 1440]) {
 
       await accept(page).click()
 
-      await expect(page.getByRole("alert")).toContainText("Es wurde nichts freigegeben")
+      await expect(page.getByRole("alert")).toContainText("Online ist davon nichts")
       await expect(change(page, "Titel")).toContainText("Kauf jetzt!")
       expect((await live(site))["title"]).toBe("Brotbackkurs")
     })
@@ -121,14 +121,14 @@ for (const width of [390, 1440]) {
       const keepLive = page.getByRole("radiogroup", { name: "Titel" }).getByRole("radio", { name: /Diese Fassung behalten/ })
       await keepLive.click()
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs für alle", "Brotbackkurs für Kinder"] })
-      await page.getByRole("button", { name: "Übernehmen", exact: true }).click()
+      await page.getByRole("button", { name: "Weiter mit dieser Auswahl", exact: true }).click()
 
       // Someone published once more meanwhile, so the choice counts for nothing yet.
       await expect(page.getByRole("alert")).toContainText("Es wurde nichts übernommen.")
       await expect(keepLive).toContainText("Brotbackkurs für Kinder")
       await expect(keepLive).not.toBeChecked()
       await keepLive.click()
-      await page.getByRole("button", { name: "Übernehmen", exact: true }).click()
+      await page.getByRole("button", { name: "Weiter mit dieser Auswahl", exact: true }).click()
 
       await expect(change(page, "Titel")).toHaveCount(0)
       await accept(page).click()
@@ -145,9 +145,10 @@ for (const width of [390, 1440]) {
       await page.getByRole("button", { name: "Anmelden" }).click()
       await page.getByRole("list", { name: "Noch nicht online" }).getByRole("link", { name: /^Neuer Titel/ }).click()
 
-      const share = page.getByRole("region", { name: "Vorschau teilen" })
-      await share.getByRole("button", { name: "Vorschau-Link erstellen" }).click()
-      const url = new URL(await share.getByLabel("Vorschau-Link", { exact: true }).inputValue())
+      const share = page.getByRole("region", { name: "Jemandem zeigen" })
+      await share.getByRole("button", { name: "Jemandem zeigen" }).click()
+      await share.getByRole("button", { name: "Vorschau-Link für alle anderen erstellen" }).click()
+      const url = new URL(await share.getByLabel("Vorschau-Link für alle anderen").inputValue())
 
       const visitor = await browser.newContext()
       const tab = await visitor.newPage()

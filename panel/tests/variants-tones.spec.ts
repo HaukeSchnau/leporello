@@ -31,7 +31,7 @@ const onPage = (page: Page, section: string) => page.frameLocator('iframe[title=
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -109,9 +109,9 @@ for (const viewport of [
       ])
       expect(await live(site, HERO)).toEqual(["schlicht", "hell"])
 
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      await expect(status(page)).toContainText("Rückgängig gemacht")
+      await expect(status(page)).toContainText("Zurückgenommen")
       expect(await live(site, HERO)).toEqual(["geteilt", "dunkel"])
     })
 
@@ -192,7 +192,7 @@ test("a colleague's switch of the same Variant is a conflict that names the Sect
   await expect(onPage(page, HERO)).toHaveAttribute("data-variant", "geteilt")
 
   await site.publishAsColleague(BACKSTUBE, { [`inhalt/${HERO}/$variant`]: ["vollbild", "schlicht"] })
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
 
   const conflict = page.getByRole("radiogroup", { name: "Titelbild: Darstellung" })
   await expect(conflict.getByRole("radio")).toHaveText([/Jetzt online.*Nur Text/, /Dein Entwurf.*Bild daneben/])

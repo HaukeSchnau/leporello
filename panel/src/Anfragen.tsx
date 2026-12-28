@@ -4,6 +4,7 @@ import * as Result from "effect/Result"
 import { type FormEvent, useCallback, useContext, useEffect, useState } from "react"
 import type { Api } from "./Api.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Submissions } from "./Submissions.ts"
 import { Typed } from "./Typed.ts"
 
@@ -64,7 +65,7 @@ export function Anfragen({ session }: { readonly session: Api.Session }) {
       )}
       {forms?.length === 0 && <p className="card-lead">Diese Website hat kein Formular.</p>}
       {forms?.map((form) => (
-        <FormSubmissions key={form.name} form={form} csrf={session.csrf} busy={busy} change={(effect, message) => void run(effect, message)} />
+        <FormSubmissions key={form.name} form={form} csrf={session.csrf} busy={busy} change={(effect, message) => run(effect, message)} />
       ))}
     </section>
   )
@@ -143,15 +144,14 @@ function Entry(props: { readonly form: string; readonly submission: Submissions.
         {asking ? (
           <p className="sbm-ask">
             Die Anfrage ist danach endgültig weg.{" "}
-            <button
+            <Press
               className="btn-sm"
-              type="button"
               autoFocus
               disabled={busy}
-              onClick={() => change(Submissions.remove({ csrf, form, id: submission.id }), "Die Anfrage ist gelöscht.")}
+              onPress={() => change(Submissions.remove({ csrf, form, id: submission.id }), "Die Anfrage ist gelöscht.")}
             >
               Endgültig löschen
-            </button>{" "}
+            </Press>{" "}
             <button className="btn-sm" type="button" onClick={() => setAsking(false)}>
               Abbrechen
             </button>
@@ -208,17 +208,17 @@ function Retention({ form, csrf, busy, change }: FormProps) {
         <span>Tage</span>
       </label>
       {(!asking || deleted === 0) && (
-        <button className="btn-sm" type="submit" disabled={busy || !valid || days === form.retentionDays}>
+        <Press className="btn-sm" type="submit" running={busy} disabled={!valid || days === form.retentionDays}>
           Speichern
-        </button>
+        </Press>
       )}
       <p className="hint">Danach löscht Leporello jede Anfrage von selbst. Der Zeitraum muss zu deiner Datenschutzerklärung passen.</p>
       {asking && deleted > 0 && (
         <p className="sbm-ask" role="alert">
           {count(deleted)} {deleted === 1 ? "ist" : "sind"} schon älter und {deleted === 1 ? "wird" : "werden"} sofort gelöscht.{" "}
-          <button className="btn-sm" type="submit" disabled={busy}>
+          <Press className="btn-sm" type="submit" running={busy}>
             Speichern und löschen
-          </button>{" "}
+          </Press>{" "}
           <button className="btn-sm" type="button" onClick={() => setAsking(false)}>
             Abbrechen
           </button>

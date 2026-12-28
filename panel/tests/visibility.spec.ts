@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
       await openPage(page, "Kontakt")
       await expect(status(page)).toHaveText("Online")
       await title(page).fill("Anfahrt")
-      await expect(status(page)).toContainText(/Online ist noch der bisherige Stand\s*Gespeichert: 1 Änderung/)
+      await expect(status(page)).toContainText(/Online ist noch die bisherige Fassung\s*Gespeichert: 1 Änderung/)
       await expect(status(page)).toContainText("Gespeichert")
 
       await takeOffline(page)
@@ -75,8 +75,8 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await openPage(page, "Kontakt")
       await takeOffline(page)
-      await act(page, "Rückgängig machen").click()
-      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      await act(page, "Wieder online stellen").click()
+      await expect(status(page)).toContainText("Zurückgenommen.")
       expect(await answers(page, site, "/kontakt/")).toBe(200)
     })
 
@@ -86,7 +86,7 @@ for (const width of [1440, 390]) {
       await openSettings(page)
       await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
       await expect(visibility(page)).toContainText("Menü, Übersichten und die Suche lassen sie weg.")
-      await expect(status(page)).toContainText(/Online ist noch der bisherige Stand\s*Gespeichert: 1 Änderung/)
+      await expect(status(page)).toContainText(/Online ist noch die bisherige Fassung\s*Gespeichert: 1 Änderung/)
       await publish(page).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       expect(await (await page.request.get(`${site.url}/`)).text()).not.toContain('href="/kontakt/"')
@@ -109,9 +109,9 @@ for (const width of [1440, 390]) {
       await openSettings(page)
       const later = async () => {
         await card(page).getByRole("button", { name: "Von der Website nehmen" }).click()
-        await page.getByRole("dialog").getByRole("button", { name: "Später" }).click()
+        await page.getByRole("dialog").getByRole("button", { name: "Später von der Website nehmen" }).click()
       }
-      const planning = page.getByRole("region", { name: "Einplanen" })
+      const planning = page.getByRole("region", { name: "Später von der Website nehmen" })
       await later()
       await expect(planning).toContainText("Wann soll die Seite von der Website?")
       await expect(status(page)).toContainText("Online, soll von der Website")
@@ -121,7 +121,7 @@ for (const width of [1440, 390]) {
 
       await later()
       await planning.getByLabel("Nicht mehr online ab").fill("2030-01-01T08:00")
-      await planning.getByRole("button", { name: "Einplanen" }).click()
+      await planning.getByRole("button", { name: "Später von der Website nehmen", exact: true }).click()
       await expect(status(page)).toContainText("Online. Eine Änderung ist geplant")
       await expect(page.getByRole("region", { name: "Auf dieser Seite geplant" })).toContainText("nicht mehr online")
       await site.wakeUpAt("2030-01-01T07:00:01Z")

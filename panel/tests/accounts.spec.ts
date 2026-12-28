@@ -126,7 +126,7 @@ for (const width of [1440, 390]) {
 
       await openPage(phone, "Brotbackkurs")
       await titel(phone).fill("Brotbackkurs für Kinder")
-      await phone.getByRole("button", { name: "Veröffentlichen" }).click()
+      await phone.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(phone.getByRole("status").filter({ has: phone.locator(".dot") })).toContainText("Veröffentlicht. Die Seite ist online.")
       expect(await (await phone.request.get(`${site.url}/termine/brotbackkurs/`)).text()).toContain(">Brotbackkurs für Kinder</h1>")
 

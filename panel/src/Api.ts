@@ -763,6 +763,8 @@ const HistoryEntry = Schema.Struct({
   at: Schema.String,
   /** A line for each change. */
   what: Schema.Array(Schema.String),
+  /** Who wrote it, when somebody else put it online. */
+  wrote: Schema.optionalKey(Who),
   /** An Assistant made it, and the person took it. */
   helped: Schema.optionalKey(Schema.Boolean),
   /** Nothing opens the record any more. */
@@ -808,13 +810,11 @@ export const warnings = send("GET", "warnings").pipe(
 
 export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))
 
-const PreviewLink = Schema.Struct({ id: Schema.String, createdAt: Schema.String, expiresAt: Schema.String })
-/** A living link that shows the whole Site with the editor's draft applied. Its token is never listed. */
+const PreviewLink = Schema.Struct({ id: Schema.String, createdAt: Schema.String, expiresAt: Schema.String, url: Schema.NullOr(Schema.String) })
+/** A living link that shows the whole Site with the editor's draft applied. One from a release that kept no address has none. */
 export interface PreviewLink extends Schema.Schema.Type<typeof PreviewLink> {}
 const PreviewLinks = Schema.Struct({ links: Schema.Array(PreviewLink) })
-const NewPreviewLink = Schema.Struct({ link: Schema.Struct({ ...PreviewLink.fields, url: Schema.String }) })
-/** A new preview link: its URL appears in this answer and nowhere else. */
-export interface NewPreviewLink extends Schema.Schema.Type<typeof NewPreviewLink.fields.link> {}
+const NewPreviewLink = Schema.Struct({ link: PreviewLink })
 
 export const previewLinks = (page: string) =>
   send("GET", `${at(page)}/preview-links`).pipe(
@@ -945,13 +945,13 @@ export const resolve = (options: { readonly csrf: string; readonly page: string;
   )
 
 /**
- * "Rückgängig": reverts the published Change set `id`, or resolves and publishes the revert of it
- * that conflicted. It fails with Conflicted while a Field still conflicts.
+ * Takes a Publish back: reverts the published Change set `id`, or with `alone` only what it changed on this record,
+ * or resolves and publishes the revert of it that conflicted. It fails with Conflicted while a Field still conflicts.
  */
-export const revert = (options: { readonly csrf: string; readonly page: string; readonly id: string; readonly resolutions?: ReadonlyArray<Resolution> }) =>
+export const revert = (options: { readonly csrf: string; readonly page: string; readonly id: string; readonly alone?: boolean; readonly resolutions?: ReadonlyArray<Resolution> }) =>
   send("POST", `${at(options.page)}/revert`, {
     csrf: options.csrf,
-    body: options.resolutions === undefined ? { id: options.id } : { id: options.id, resolutions: options.resolutions },
+    body: { id: options.id, ...(options.alone === true ? { alone: true } : {}), ...(options.resolutions === undefined ? {} : { resolutions: options.resolutions }) },
   }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "already", "nothing"]) }))),
     Effect.asVoid,
@@ -1163,6 +1163,8 @@ const VersionEntry = Schema.Struct({
   at: Schema.NullOr(Schema.String),
   /** A line for each change. */
   what: Schema.Array(Schema.String),
+  /** Who wrote it, when somebody else put it online. */
+  wrote: Schema.optionalKey(Who),
   helped: Schema.optionalKey(Schema.Boolean),
   /** Whether this change alone can be undone, or was. Without it, it can't. */
   undo: Schema.optionalKey(Schema.Literals(["can", "done"])),
@@ -1222,9 +1224,12 @@ const Deleted = Schema.Struct({
 /** A deleted Page or file. */
 export interface Deleted extends Schema.Schema.Type<typeof Deleted> {}
 
+const Dropped = Schema.Struct({ id: Schema.String, record: Schema.String, title: Schema.NullOr(Schema.String), what: Schema.Array(Schema.String), at: Schema.String, created: Schema.optionalKey(Schema.String) })
+/** A draft the person discarded and can have back. `created` is the Template of a Page that was never online. */
+export interface Dropped extends Schema.Schema.Type<typeof Dropped> {}
+
 export const trash = send("GET", "trash").pipe(
-  Effect.flatMap(decode(Schema.Struct({ trash: Schema.Array(Deleted) }))),
-  Effect.map((answer) => answer.trash),
+  Effect.flatMap(decode(Schema.Struct({ trash: Schema.Array(Deleted), drafts: Schema.Array(Dropped) }))),
 )
 
 const Offer = Schema.Struct({ way: Schema.Literals(["above", "moved", "top", "address", "draft"]), name: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String) })

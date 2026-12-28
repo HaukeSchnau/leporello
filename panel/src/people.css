@@ -59,6 +59,13 @@
   align-items: center;
   gap: 8px;
 }
+.may > label {
+  align-items: flex-start;
+}
+.may small {
+  display: block;
+  color: var(--c-mute);
+}
 :is(.may, .show) input {
   flex: none;
   width: 16px;

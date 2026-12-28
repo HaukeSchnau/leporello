@@ -8,6 +8,7 @@ import { WHY } from "./ImageDescription.tsx"
 import { Link } from "./Link.ts"
 import { Ticked, toggled } from "./Loeschen.tsx"
 import { Thumb } from "./Player.tsx"
+import { Press } from "./Press.tsx"
 import { type Choice, isUnused, Shelf, START, type View } from "./Shelf.tsx"
 
 /** What the person looks for among the photos, kept while they open one and come back. */
@@ -26,10 +27,10 @@ export function Fotos({ files, controller }: { readonly files: ReadonlyArray<Api
   const missing = files.filter(isUndescribed).length
   const choices = useMemo(
     (): ReadonlyArray<Choice> => [
-      { key: UNDESCRIBED, label: `Ohne Beschreibung (${missing.toLocaleString("de-DE")})`, takes: isUndescribed },
-      { key: "unused", label: "Nicht verwendet", takes: isUnused },
+      { key: UNDESCRIBED, label: "Ohne Beschreibung", takes: isUndescribed },
+      { key: "unused", label: "Auf keiner Seite", takes: isUnused },
     ],
-    [missing],
+    [],
   )
   // When every photo lacks one, the choice would narrow nothing down, so the way in stands alone.
   const describing = missing > 0 && view.only === UNDESCRIBED
@@ -57,7 +58,6 @@ export function Fotos({ files, controller }: { readonly files: ReadonlyArray<Api
                       <Thumb type={file.type} src={file.thumbnail} />
                       <span className="lib-name">{Link.fileName(file)}</span>
                       <small className="lib-uses">{standsOn(file.uses ?? [])}</small>
-                      {isUndescribed(file) && <small className="lib-uses ph-gap">ohne Beschreibung</small>}
                       {file.draft !== undefined && (
                         <small className="ri-draft">
                           <i className="mk-draft" aria-hidden="true" /> Entwurf
@@ -78,15 +78,12 @@ export function Fotos({ files, controller }: { readonly files: ReadonlyArray<Api
 /** The photos without a description, each with a box for it, and one button for all that were filled. */
 function Describing({ files, controller }: { readonly files: ReadonlyArray<Api.MediaFile>; readonly controller: Editor.Controller }) {
   const [typed, setTyped] = useAtom(typedAtom)
-  const [busy, setBusy] = useState(false)
   const ready = files.flatMap((file) => {
     const text = (typed[file.id] ?? "").trim()
     return text === "" ? [] : [{ file: file.id, field: "alt", before: file.alt, after: text }]
   })
   const publish = async () => {
-    setBusy(true)
     if (await controller.files.describe(ready)) setTyped({})
-    setBusy(false)
   }
   return (
     <>
@@ -114,9 +111,9 @@ function Describing({ files, controller }: { readonly files: ReadonlyArray<Api.M
         ))}
       </ul>
       <div className="tk-bar ds-bar">
-        <button className="btn-pri" type="button" disabled={busy || ready.length === 0} onClick={() => void publish()}>
+        <Press className="btn-pri" disabled={ready.length === 0} onPress={publish}>
           {ready.length === 0 ? "Beschreibungen veröffentlichen" : ready.length === 1 ? "1 Beschreibung veröffentlichen" : `${ready.length} Beschreibungen veröffentlichen`}
-        </button>
+        </Press>
       </div>
     </>
   )

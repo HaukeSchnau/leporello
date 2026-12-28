@@ -2,17 +2,17 @@ import { RegistryContext } from "@effect/atom-react"
 import { useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
-import { Draft } from "./Draft.ts"
 import type { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Lines } from "./Kollegen.tsx"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Modal } from "./RichTextInput.tsx"
 import { useShowWhyNot } from "./Scroll.ts"
 import { When } from "./When.ts"
 
-// "Rückgängig" after a Publish says on its face how much it takes back, by the count the bar showed
-// before, and once pressed the Page, when it went online and what changed, in the words of the history.
+// "Veröffentlichung zurücknehmen", right after a Publish and at each entry of the history: it acts online at once, so
+// it never looks like a step back in the draft. Pressed, it says what went online when, in the words of the history.
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
@@ -39,16 +39,13 @@ const useLines = (published: Published): ReadonlyArray<string> | null => {
 }
 
 function Question(props: { readonly published: Published; readonly title: string | null; readonly controller: Editor.Controller; readonly onClose: () => void }) {
-  const [busy, setBusy] = useState(false)
   const showWhyNot = useShowWhyNot()
   const lines = useLines(props.published)
   const { at, draft: editing } = props.published
   const title = FieldPath.read(editing.draft.values["title"], "title")
   const name = `„${typeof title === "string" ? title : (props.title ?? editing.path)}“`
   const confirm = async () => {
-    setBusy(true)
     await props.controller.revert()
-    setBusy(false)
     props.onClose()
     showWhyNot()
   }
@@ -61,9 +58,9 @@ function Question(props: { readonly published: Published; readonly title: string
       {lines === null ? <p className="hint" aria-busy="true">Einen Moment …</p> : <Lines lines={lines} label="Was zurückgenommen wird" />}
       <p className="rg-p">Danach steht auf der Website wieder, was vorher dort stand.</p>
       <div className="dlg-b">
-        <button className="btn-pri" type="button" disabled={busy} onClick={() => void confirm()}>
+        <Press className="btn-pri" onPress={confirm}>
           Ja, zurücknehmen
-        </button>
+        </Press>
         <button className="btn-sm" type="button" onClick={props.onClose}>
           Abbrechen
         </button>
@@ -74,11 +71,10 @@ function Question(props: { readonly published: Published; readonly title: string
 
 export function RevertButton(props: { readonly published: Published; readonly title: string | null; readonly controller: Editor.Controller }) {
   const [asking, setAsking] = useState(false)
-  const count = Draft.count(props.published.draft.draft)
   return (
     <>
       <button className="btn-sec" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
-        {count === 1 ? "1 Änderung" : `${count} Änderungen`} rückgängig machen
+        Veröffentlichung zurücknehmen
       </button>
       {asking && <Question {...props} onClose={() => setAsking(false)} />}
     </>

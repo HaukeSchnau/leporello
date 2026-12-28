@@ -24,7 +24,7 @@ const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const block = (page: Page, position: number) => page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: new RegExp(`^Abschnitt ${position}:`) })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("online.")
 }
 const homeId = async (site: Site): Promise<string> => JSON.parse(await site.read(FILE)).id

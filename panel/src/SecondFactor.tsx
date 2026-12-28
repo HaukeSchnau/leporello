@@ -6,6 +6,7 @@ import { Attempt } from "./Attempt.ts"
 import { Own } from "./Own.tsx"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 import { TotpSetup } from "./TotpSetup.tsx"
 
@@ -73,22 +74,22 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
               <input className="in" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" required autoFocus />
               <span className="fld-l">Auf dem iPhone meist in „Passwörter“, sonst zum Beispiel in „Google Authenticator“.</span>
             </label>
-            <button className="btn-pri" type="submit" disabled={busy}>
+            <Press className="btn-pri" type="submit" running={busy}>
               Bestätigen
-            </button>
+            </Press>
           </form>
         )}
         {methods.includes("passkey") &&
           (Passkey.supported() ? (
             <>
-              <button
+              <Press
                 className={methods.includes("totp") ? "btn-sec" : "btn-pri"}
-                type="button"
+               
                 disabled={busy}
-                onClick={() => void run(Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.tapError(() => Effect.sync(() => setUnreached(true))), Effect.flatMap(Api.logInWithPasskey)))}
+                onPress={() => run(Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.tapError(() => Effect.sync(() => setUnreached(true))), Effect.flatMap(Api.logInWithPasskey)))}
               >
                 {Passkey.CONFIRM}
-              </button>
+              </Press>
               <p className="hint login-pk">Hast du es am Handy eingerichtet, wähl gleich „Smartphone“ und halte es bereit.</p>
             </>
           ) : (
@@ -104,9 +105,9 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
           <p>Bitte jemanden, der bei euch die Zugänge verwaltet: Im Team neben deinem Namen auf „Handy verloren“ drücken. Du bekommst einen QR-Code auf Papier, mit dem du wieder hineinkommst.</p>
           <p>Verwaltest nur du die Zugänge, frag, wer eure Website betreut.</p>
         </Lost>
-        <button className="login-x" type="button" onClick={() => void Panel.logOut(registry, session.csrf)}>
+        <Press className="login-x" onPress={() => Panel.logOut(registry, session.csrf)}>
           Abbrechen
-        </button>
+        </Press>
       </div>
     </main>
   )
@@ -135,9 +136,9 @@ export function Enrol({ session }: { readonly session: Api.Session }) {
         <p className="card-lead">Du verwaltest Zugänge. Damit niemand hineinkommt, der bloß dein Passwort kennt, bestätigst du jede Anmeldung mit etwas, das nur du hast{here === false && ": deinem Handy"}.</p>
         {here === true && (
           <section>
-            <button className="btn-pri" type="button" disabled={busy} onClick={() => void passkey()}>
+            <Press className="btn-pri" disabled={busy} onPress={() => passkey()}>
               Dieses Gerät verwenden
-            </button>
+            </Press>
             <p className="hint">Am einfachsten: mit Face ID, Fingerabdruck, Windows Hello oder PIN. Dein Gerät nennt das vielleicht „Passkey“. Nicht an einem Computer, den du mit anderen teilst.</p>
           </section>
         )}
@@ -152,9 +153,9 @@ export function Enrol({ session }: { readonly session: Api.Session }) {
         <Lost question="Was, wenn ich mein Handy verliere?">
           <p>Dann druckt dir jemand anderes, der Zugänge verwaltet, einen QR-Code aus. Damit legst du ein neues Passwort fest und richtest dein neues Handy ein. Verwaltest nur du die Zugänge, lade bald jemanden dazu ein.</p>
         </Lost>
-        <button className="login-x" type="button" onClick={() => void Panel.logOut(registry, session.csrf)}>
+        <Press className="login-x" onPress={() => Panel.logOut(registry, session.csrf)}>
           Abmelden
-        </button>
+        </Press>
       </div>
     </main>
   )
@@ -213,26 +214,26 @@ export function OwnFactor({ session, open }: { readonly session: Api.Session; re
                 Eingerichtet am {day(passkey.createdAt)}
                 <small>{passkey.lastUsedAt === null ? "Noch nicht benutzt" : `Zuletzt benutzt am ${day(passkey.lastUsedAt)}`}</small>
               </span>
-              <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.removePasskey({ csrf, id: passkey.id }), setSecurity)}>
+              <Press className="btn-sm" disabled={busy} onPress={() => run(Api.removePasskey({ csrf, id: passkey.id }), setSecurity)}>
                 Entfernen
-              </button>
+              </Press>
             </li>
           ))}
         </ul>
       )}
       {here === false && <p className="card-lead">{NOT_HERE}</p>}
       {here !== null && Passkey.supported() && (
-        <button className="btn-sec" type="button" disabled={busy} onClick={() => void run(addPasskey(csrf), reload)}>
+        <Press className="btn-sec" disabled={busy} onPress={() => run(addPasskey(csrf), reload)}>
           {here ? "Dieses Gerät einrichten" : "Handy oder Sicherheitsschlüssel einrichten"}
-        </button>
+        </Press>
       )}
       <h3>Code vom Handy</h3>
       {security?.totp === true ? (
         <>
           <p className="card-lead">Eingerichtet. Nach dem Passwort fragt die Anmeldung nach sechs Ziffern aus der App.</p>
-          <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.removeTotp(csrf), setSecurity)}>
+          <Press className="btn-sm" disabled={busy} onPress={() => run(Api.removeTotp(csrf), setSecurity)}>
             Code vom Handy entfernen
-          </button>
+          </Press>
         </>
       ) : (
         security !== null && (

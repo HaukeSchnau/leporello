@@ -19,7 +19,7 @@ const open = async (page: Page, title: string) => {
 }
 
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const website = (page: Page) => page.getByRole("link", { name: "Seite auf der Website ansehen" })
+const website = (page: Page) => page.getByRole("main").getByRole("link", { name: "Auf der Website ansehen" })
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 
 const shot = async (page: Page, name: string, width: number) => {
@@ -44,11 +44,11 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(status(page)).toContainText("Gespeichert")
       await expect(status(page).getByRole("link")).toHaveCount(0)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       await shot(page, "website-published", width)
       const opened = page.waitForEvent("popup")
-      await status(page).getByRole("link", { name: "Seite ansehen" }).click()
+      await status(page).getByRole("link", { name: "Auf der Website ansehen" }).click()
       const visitor = await opened
       await expect(visitor).toHaveURL(`${site.url}/termine/brotbackkurs/`)
       await expect(visitor.getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs am Hafen")
@@ -63,8 +63,8 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Entwurf, noch nicht online")
       await expect(website(page)).toHaveCount(0)
 
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
-      await expect(status(page).getByRole("link", { name: "Seite ansehen" })).toHaveAttribute("href", "/osterbacken/")
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(status(page).getByRole("link", { name: "Auf der Website ansehen" })).toHaveAttribute("href", "/osterbacken/")
       await expect(website(page)).toHaveAttribute("href", "/osterbacken/")
 
       await page.locator(".bar").getByRole("button", { name: "Von der Website nehmen" }).click()

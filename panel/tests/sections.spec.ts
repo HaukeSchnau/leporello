@@ -41,7 +41,7 @@ const shown = (page: Page) =>
 const announced = (page: Page, text: string) => expect(page.getByRole("status").filter({ hasText: text })).toBeAttached()
 
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 

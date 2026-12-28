@@ -6,7 +6,7 @@ import { PageList } from "./PageList.tsx"
 import { OpenPages } from "./Uebersetzung.tsx"
 
 /** The Pages of the Site as its menu shows them, without those of an Area, which have a list of their own. */
-export function Seiten(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly areas: ReadonlyArray<Areas.Area>; readonly csrf: string; readonly account: string }) {
+export function Seiten(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly areas: ReadonlyArray<Areas.Area>; readonly drafts: ReadonlyArray<Api.TeamDraft>; readonly csrf: string; readonly account: string }) {
   const [untranslated, setUntranslated] = useState(false)
   return (
     <section className="screen" aria-label="Seiten">
@@ -19,7 +19,7 @@ export function Seiten(props: { readonly pages: ReadonlyArray<Api.PageSummary>; 
       </header>
       <OpenPages pages={props.pages} shown={untranslated} onToggle={() => setUntranslated(!untranslated)} />
       <nav className="pages" aria-label="Seiten">
-        <PageList pages={props.pages} areas={props.areas} untranslated={untranslated} csrf={props.csrf} account={props.account} />
+        <PageList pages={props.pages} areas={props.areas} drafts={props.drafts} untranslated={untranslated} csrf={props.csrf} account={props.account} />
       </nav>
     </section>
   )

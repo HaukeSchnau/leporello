@@ -2,9 +2,11 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { type FormEvent, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
+import { useNarrow } from "./Dock.tsx"
 import { Editor } from "./Editor.ts"
 import { Icon } from "./Icon.tsx"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Route } from "./Route.ts"
 import { Schedule } from "./Schedule.ts"
 import { Typed } from "./Typed.ts"
@@ -34,7 +36,7 @@ const sentence = (entry: Api.Scheduled): string => {
     const gone = `${entry.lost.map((name) => `„${name}“`).join(", ")} gibt es auf der Website nicht mehr`
     if (entry.kind === "revert") return `${isPast ? `Sollte am ${end}` : `Soll am ${end}`} wieder zurückgenommen werden. Das geht nicht mehr: ${gone}. Heb das Ende auf, dann bleibt alles online, wie es ist.`
     return `${isPast ? `Sollte am ${start} online gehen` : `Soll am ${start} online gehen`}. Das geht so nicht: ${gone}. Hol die Änderung ${
-      entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf. Dort siehst du, was darin stand, und alles andere kannst du neu einplanen"
+      entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf. Dort siehst du, was darin stand, und alles andere kannst du neu planen"
     }.`
   }
   if (entry.offline === true && state !== "stuck") {
@@ -101,9 +103,9 @@ function Times(props: {
         </p>
       )}
       <div className="gpl-acts">
-        <button className="btn-pri" type="submit" disabled={busy}>
+        <Press className="btn-pri" type="submit" running={busy}>
           {props.submit}
-        </button>
+        </Press>
         <button className="btn-sec" type="button" onClick={props.onClose}>
           Abbrechen
         </button>
@@ -139,9 +141,9 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
     void Schedule.refresh(registry)
     return refusal
   }
-  const cancelEnd = () => void move(entry.start, null).then(setProblem)
+  const cancelEnd = () => move(entry.start, null).then(setProblem)
   const takeBack = () =>
-    void Attempt.run(
+    Attempt.run(
       Api.takeBackScheduled({ csrf, id: entry.id }),
       ({ record }) => {
         void Schedule.refresh(registry)
@@ -186,14 +188,14 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
             </button>
           )}
           {entry.end !== null && (revert || (state !== "conflict" && state !== "missed" && state !== "lost")) && (
-            <button className="btn-sm" type="button" onClick={cancelEnd}>
+            <Press className="btn-sm" onPress={cancelEnd}>
               Ende aufheben
-            </button>
+            </Press>
           )}
           {canTakeBack && (
-            <button className="btn-sm" type="button" onClick={takeBack}>
+            <Press className="btn-sm" onPress={takeBack}>
               {takeBackLabel}
-            </button>
+            </Press>
           )}
         </div>
       )}
@@ -208,7 +210,7 @@ export function Geplant(props: { readonly controller: Editor.Controller; readonl
     <section className="card" aria-label="Geplante Änderungen">
       <h1 className="card-t">Geplante Änderungen</h1>
       {schedule !== null && schedule.scheduled.length === 0 && (
-        <p className="card-lead">Gerade ist nichts geplant. Bearbeite eine Seite und wähl „Einplanen“, damit deine Änderungen später von selbst online gehen.</p>
+        <p className="card-lead">Gerade ist nichts geplant. Bearbeite eine Seite und wähl „Später veröffentlichen“.</p>
       )}
       {schedule !== null && schedule.scheduled.length > 0 && (
         <ul className="gpl-list">
@@ -238,9 +240,9 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
   return (
     <>
       {planning && (count > 0 || live === "draft") && (
-        <section className="card gpl-card" aria-label="Einplanen">
+        <section className="card gpl-card" aria-label={offline ? "Später von der Website nehmen" : "Später veröffentlichen"}>
           <h2 className="card-t">{offline ? "Wann soll die Seite von der Website?" : live === "draft" ? "Wann soll die Seite wieder online gehen?" : "Wann sollen deine Änderungen online gehen?"}</h2>
-          <Times name={`einplanen ${record}`} offline={offline} start="" end="" submit="Einplanen" onSubmit={props.controller.publishLater} onClose={close} />
+          <Times name={`einplanen ${record}`} offline={offline} start="" end="" submit={offline ? "Später von der Website nehmen" : "Später veröffentlichen"} onSubmit={props.controller.publishLater} onClose={close} />
         </section>
       )}
       {entries.length > 0 && (
@@ -260,9 +262,11 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
 export function PlanButton(props: { readonly disabled: boolean; /** Asked on a press: nothing is planned while something is missing, which this shows. */ readonly isReady: () => boolean }) {
   const registry = useContext(RegistryContext)
   const planning = useAtomValue(Schedule.planningAtom)
+  const narrow = useNarrow()
   return (
-    <button className="btn-sec btn-names" type="button" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => (planning || props.isReady()) && registry.update(Schedule.planningAtom, (open) => !open)}>
-      Einplanen
+    <button className="btn-sec btn-names" type="button" aria-label="Später veröffentlichen" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => (planning || props.isReady()) && registry.update(Schedule.planningAtom, (open) => !open)}>
+      {/* A phone has three of these side by side. */}
+      {narrow ? "Später" : "Später veröffentlichen"}
     </button>
   )
 }
