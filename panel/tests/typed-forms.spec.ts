@@ -82,7 +82,8 @@ test("the times of a draft to schedule and a new account's address are kept too"
   await expect(ranOut(page)).toBeVisible()
   await logIn(page, site)
   await plan.click()
-  await expect(page.getByLabel("Online ab")).toHaveValue("2099-12-20T08:00")
+  await expect(page.getByLabel("Online ab")).toHaveValue("20.12.2099")
+  await expect(page.getByLabel("Uhrzeit zum Beginn")).toHaveValue("08:00")
 })
 
 test("nobody else sees what was typed, and logging out drops it", async ({ page, site }) => {

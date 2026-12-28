@@ -3,6 +3,7 @@ import * as Predicate from "effect/Predicate"
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import type { Dump } from "./Dump.ts"
 import { Draft } from "./Draft.ts"
+import { DayBox } from "./DateInput.tsx"
 import { Editor } from "./Editor.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { ValueShape } from "./ValueShape.ts"
@@ -206,8 +207,10 @@ function StringPart(props: PartProps<ValueShape.StringNode>) {
             </option>
           ))}
         </select>
+      ) : ValueShape.isDay(props.node) ? (
+        <DayBox box={input} value={text} onChange={(next) => write(next, "typing")} />
       ) : (
-        <input {...input} type={ValueShape.isDay(props.node) ? "date" : "text"} value={text} onChange={(event) => write(event.currentTarget.value, "typing")} />
+        <input {...input} type="text" value={text} onChange={(event) => write(event.currentTarget.value, "typing")} />
       )}
     </Leaf>
   )

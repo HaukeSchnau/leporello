@@ -212,7 +212,7 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Weiter" }).click()
       const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date())
       await card(page).getByRole("tab", { name: "Neuigkeit" }).click()
-      await expect(card(page).getByLabel("Datum (Pflichtfeld)")).toHaveValue(today)
+      await expect(card(page).getByLabel("Datum (Pflichtfeld)")).toHaveValue(today.split("-").reverse().join("."))
       await publish(page).click()
       await expect(status(page)).toContainText("Die Seite ist online.")
       expect(await answers(page, site, "/aktuelles/hoffest/")).toBe(200)

@@ -81,7 +81,7 @@ describe("Dump.valueSchema", () => {
     expect(problem("raum", "Zwei\nZeilen")).toBe("Bitte nur eine Zeile.")
     expect(problem("anmeldung", "javascript:alert(1)")).toBe("Erlaubt sind Links mit https://, http://, mailto: oder tel:.")
     expect(problem("anmeldung", "pg_01JFQ9NEWS0000000000000000#a b")).toBeDefined()
-    expect(problem("start", "2027-02-29T10:00")).toBe("Bitte gib Datum und Uhrzeit an.")
+    expect(problem("start", "2027-02-29T10:00")).toBe("Bitte schreib das Datum mit Jahr, zum Beispiel 11.02.2027.")
     expect(problem("start", "2027-02-14")).toBe("Bitte gib Datum und Uhrzeit an.")
     expect(problem("ende", "2027-02-14T10:00")).toBe("Bitte gib ein Datum an.")
     expect(problem("einlass", "24:00")).toBe("Bitte gib eine Uhrzeit wie 09:45 an.")
