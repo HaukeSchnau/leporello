@@ -22,6 +22,6 @@ const counted = (draft: Api.TeamDraft): string => (draft.changes === 1 ? "1 Änd
 
 /** Whose it is and since when, or that they are at it now. */
 export const says = (draft: Api.TeamDraft): string =>
-  draft.writing ? `${draft.by} schreibt gerade hier.` : `${draft.by} hat hier ${counted(draft)} offen${draft.at === null ? "" : `, zuletzt ${When.said(draft.at)}`}.`
+  draft.writing ? `${draft.by} schreibt gerade hier. Du kannst auch schreiben, ihr überschreibt euch nichts.` : `${draft.by} hat hier ${counted(draft)} offen${draft.at === null ? "" : `, zuletzt ${When.said(draft.at)}`}.`
 
 export * as Drafts from "./Drafts.ts"

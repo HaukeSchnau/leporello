@@ -168,7 +168,7 @@ const failed = (failure: TooLarge | WrongKind | Downscale.Unreadable | Refusal):
   const say = (message: string, again = false) => ({ kind: "failed", message, again }) as const
   switch (failure._tag) {
     case "Uploads.TooLarge":
-      return say(`Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.size(failure.most)}.${failure.wav ? ` ${Kind.WAV_IS_LARGE}` : ""}`)
+      return say(`Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.limit(failure.most)}.${failure.wav ? ` ${Kind.WAV_IS_LARGE}` : ""}`)
     case "Uploads.WrongKind":
       return say(`Diese Art von Datei passt nicht in dieses Feld. Es nimmt: ${failure.kinds.map((kind) => Kind.PLURAL[kind]).join(", ")}.`)
     case "Downscale.Unreadable":

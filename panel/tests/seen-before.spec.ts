@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, logOut, openPage, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, logOut, openPage, PASSWORD, places, type Site, test } from "./site.ts"
 
 // Two people on one Page: Anna's tab shows what was live when she opened it, and Jonas publishes in the
 // meantime. Whatever she then edits, moves or deletes, she sees his version beside hers before either
@@ -53,6 +53,14 @@ const decide = async (page: Page) => {
 const kurs = async (site: Site) => JSON.parse(await site.read("content/termine/brotbackkurs/page.json"))
 const inhalt = async (site: Site): Promise<ReadonlyArray<{ readonly id: string; readonly fields: Readonly<Record<string, unknown>> }>> => JSON.parse(await site.read("content/backstube/page.json")).fields.inhalt
 const logEntry = async (site: Site, seq: number) => JSON.parse(await site.read(`content/.changes/log/0000/${String(seq).padStart(8, "0")}.json`))
+
+/** Deleting is no draft any more, but one from before still is. */
+const deletesInDraft = async (page: Page, site: Site) => {
+  const { csrf } = await (await page.request.get(`${site.url}/panel/api/session`)).json()
+  const changes = [{ field: "$page", before: await kurs(site), after: null }, { field: "$path", before: "termine/brotbackkurs", after: null }]
+  const answer = await page.request.put(`${site.url}/panel/api/pages/${KURS}/change-set`, { headers: { "X-Leporello-Csrf": csrf }, data: { rev: 0, changes } })
+  expect(answer.status(), await answer.text()).toBe(200)
+}
 
 const ueberschrift = /^Überschrift im Abschnitt „/
 
@@ -147,13 +155,11 @@ for (const width of [1440, 390]) {
       expect(live[3]?.fields.titel).toBe("Feiertage")
     })
 
-    test("deleting a Page a colleague edited since shows what they changed, and keeping it shows the Page as it is online", async ({ page, site }) => {
+    test("a draft from before that deletes a Page a colleague edited since shows what they changed, and keeping it shows the Page as it is online", async ({ page, site }) => {
       await logIn(page, site)
-      await open(page, "Brotbackkurs")
-      await expect(titel(page)).toHaveValue("Brotbackkurs")
+      await deletesInDraft(page, site)
       await site.publishAsColleague(KURS, { raum: ["Backstube", "Keller"] })
-      await openSettings(page)
-      await page.getByRole("button", { name: "Seite löschen" }).click()
+      await page.goto(`${site.url}/panel/#/seiten/${KURS}`)
 
       await expect(theirs(page, "Seite")).toContainText("Raum")
       await expect(theirs(page, "Seite")).toContainText("Keller")

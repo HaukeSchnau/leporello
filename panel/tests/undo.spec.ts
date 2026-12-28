@@ -53,15 +53,15 @@ for (const width of [1440, 390]) {
       expect(await heading(site)).toBe("Brotbackkurs am Hafen")
       await expect(page.getByRole("button", { name: "Schritt zurück", disabled: false })).toHaveCount(0)
 
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
       // It says what it takes back before it does.
-      const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
+      const asks = page.getByRole("dialog", { name: /^Letzte Änderung(en)? zurücknehmen\?$/ })
       await expect(asks).toContainText(/Du hast die Seite „Brotbackkurs am Hafen“ heute, \d\d?:\d\d veröffentlicht\./)
       await expect(asks.getByRole("listitem")).toHaveText(["Titel: „Brotbackkurs am Hafen“ statt „Brotbackkurs“"])
       await asks.getByRole("button", { name: "Abbrechen" }).click()
       await expect(asks).toHaveCount(0)
       expect(await heading(site)).toBe("Brotbackkurs am Hafen")
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
       await expect(status(page)).toContainText("Zurückgenommen. Die Seite ist wieder wie vorher.")
@@ -78,7 +78,7 @@ for (const width of [1440, 390]) {
       await openKurs(page, site)
       await titel(page).fill("Brotbackkurs am Hafen")
       await publish(page)
-      const takeBack = page.getByRole("button", { name: "Veröffentlichung zurücknehmen" })
+      const takeBack = page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ })
       await expect(takeBack).toBeVisible()
 
       await titel(page).fill("Brotbackkurs am Deich")
@@ -137,7 +137,7 @@ for (const width of [1440, 390]) {
       await publish(page)
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs am Hafen", "Brotbackkurs (ausgebucht)"], raum: ["Hafenspeicher", "Keller"] })
 
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
       const conflict = page.getByRole("region", { name: "Zurücknehmen: inzwischen geändert" })
@@ -167,7 +167,7 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs am Hafen")
       await publish(page)
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs am Hafen", "Brotbackkurs (ausgebucht)"] })
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       const conflict = page.getByRole("region", { name: "Zurücknehmen: inzwischen geändert" })
       const confirm = conflict.getByRole("button", { name: "So veröffentlichen" })
@@ -203,21 +203,21 @@ for (const width of [1440, 390]) {
       await expect(titel(page)).toHaveValue("Brotbackkurs für Kinder")
     })
 
-    test("Rückgängig after deleting a Page brings the Page back and opens it", async ({ page, site }) => {
+    test("Rückgängig after deleting a Page brings the Page back and leads to it", async ({ page, site }) => {
       await logIn(page, site)
       await openPage(page, "Kontakt")
       await openSettings(page)
-      await page.getByRole("button", { name: "Seite löschen" }).click()
-      await expect(status(page)).toContainText("Online, soll gelöscht werden")
       const before = await site.read("content/kontakt/page.json")
       await page.getByRole("button", { name: "Seite löschen" }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Seite löschen" }).click()
       const notice = page.getByRole("status").filter({ hasText: "ist gelöscht und liegt im Papierkorb." })
       await expect(notice).toBeVisible()
       expect((await fetch(`${site.url}/kontakt/`)).status).toBe(410)
 
       await notice.getByRole("button", { name: "Rückgängig" }).click()
 
-      await expect(page.getByText("Die Seite ist wieder da.")).toBeVisible()
+      await expect(page.getByText("„Kontakt“ ist wieder da.")).toBeVisible()
+      await page.getByRole("link", { name: "Ansehen", exact: true }).click()
       await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
       // The bar names the Page from the list of Pages, which has it again.
       await expect(page.getByRole("banner")).toContainText("Kontakt")
@@ -353,9 +353,9 @@ for (const width of [1440, 390]) {
       await go(page, "Seiten")
       const rail = tree(page)
       await expect(rail.getByRole("link", { name: "Osterbacken" })).toHaveCount(0)
-      await expect(rail.getByRole("link", { name: "Kontakt" })).toContainText("Entwurf von vor 12 Tagen")
+      await expect(rail.getByRole("link", { name: "Kontakt" })).toContainText("Vor 12 Tagen geändert, noch nicht online")
       await unfold(page)
-      await expect(rail.getByRole("link", { name: "Brotbackkurs" })).not.toContainText("Entwurf")
+      await expect(rail.getByRole("link", { name: "Brotbackkurs" })).not.toContainText("noch nicht online")
 
       await rail.getByRole("link", { name: "Brotbackkurs" }).click()
       await expect(titel(page)).toHaveValue("Brotbackkurs")

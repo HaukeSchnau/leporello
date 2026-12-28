@@ -47,7 +47,7 @@ export const MISSING = "404"
 export const purpose = ({ path }: Pick<Api.PageSummary, "path">): string | undefined => (path === "home" ? "Startseite" : path === MISSING ? "Hinweis bei falscher Adresse" : undefined)
 
 /** What a person calls a Page in a list: by its title, or by what it is for, whatever its title says. */
-export const called = (page: Api.PageSummary): string => purpose(page) ?? page.title ?? page.path
+export const called = (page: Pick<Api.PageSummary, "title" | "path">): string => purpose(page) ?? page.title ?? page.path
 
 /** The addresses the law gives a Page for, which somebody opens once in years. */
 const LEGAL = /^(?:impressum|datenschutz(?:erklaerung)?|barrierefreiheit(?:serklaerung)?|agb|widerruf(?:sbelehrung)?|cookies?)$/
@@ -164,16 +164,17 @@ export interface Place {
   readonly trail: string
 }
 
-const placeAt = (pages: ReadonlyArray<Api.PageSummary>, path: string | null): Place => (path === null ? { path, name: "Oberste Ebene", trail: "" } : { path, name: nameAt(pages, path), trail: trail(pages, path) })
+const placeAt = (pages: ReadonlyArray<Api.PageSummary>, path: string | null): Place => (path === null ? { path, name: "Ganz oben", trail: "unter keiner anderen Seite" } : { path, name: nameAt(pages, path), trail: trail(pages, path) })
 
 /**
  * Where a Page of a Template may lie, `now` first when it is none of them. A Template names the folders for
  * its Pages with `under`, which counts while the Site has one of them; any other takes the top level and every
- * live folder but the start page and what goes by its date, such as news, until something lies below it.
+ * live folder but the start page, the Page for wrong addresses, those hardly anyone opens, and what goes by its date,
+ * such as news, until something lies below it.
  */
 export const places = (pages: ReadonlyArray<Api.PageSummary>, under: ReadonlyArray<string> | undefined, now?: string | null): ReadonlyArray<Place> => {
   const flat = (folders: ReadonlyArray<Folder>): ReadonlyArray<string> => 
-    folders.flatMap((folder) => [...(folder.page !== null && isDated(folder.page) && folder.children.length === 0 ? [] : [folder.path]), ...flat(folder.children)])
+    folders.flatMap((folder) => [...(folder.path === MISSING || isRare(folder) || (folder.page !== null && isDated(folder.page) && folder.children.length === 0) ? [] : [folder.path]), ...flat(folder.children)])
   const all = [...new Set(flat(folders(pages.filter((page) => page.path !== "home" && page.created !== true))))]
   const named = (under ?? []).filter((path) => all.includes(path))
   const paths = named.length > 0 ? named : [null, ...all]

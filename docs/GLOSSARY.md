@@ -223,7 +223,8 @@ _Avoid_: sperren, entsperren, since nobody is ever locked out
 **Schritt zurück**: one step back in the draft. Nothing online changes.
 _Avoid_: rückgängig
 
-**Veröffentlichung zurücknehmen**: undo one entry of the **Change log**, online at once, right after a **Publish** or later in the "Verlauf". **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+**Letzte Änderung zurücknehmen**: undo what the last **Publish** put online, at once. In the "Verlauf" it is **Diese Änderung zurücknehmen**, for any entry of the **Change log**. **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+_Avoid_: Veröffentlichung zurücknehmen, which sounds as if the Page went offline
 
 **Später veröffentlichen**: give a draft a time to go online by itself. What waits for its time is "geplant".
 _Avoid_: einplanen, which sounds like the calendar

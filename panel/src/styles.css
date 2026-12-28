@@ -144,13 +144,17 @@ a {
   color: var(--c-mute);
 }
 
-.bar-status {
+.bar-says {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* What it says is read out as it changes. The way to the website beside it is not. */
+.bar-status {
   color: var(--c-mute);
 }
 
@@ -777,6 +781,7 @@ button[aria-busy="true"]:has(> .press-r) {
 }
 
 .card-sub {
+  overflow-wrap: anywhere;
   color: var(--c-mute);
   font-size: calc(12px + var(--up));
 }
@@ -2352,7 +2357,7 @@ fieldset.img > legend {
 }
 
 @media (max-width: 899px) {
-  .bar-status {
+  .bar-says {
     order: 3;
     flex-basis: 100%;
     justify-content: flex-start;
@@ -4009,17 +4014,6 @@ fieldset.lk-f {
 
 /* ---------- the way to the website ---------- */
 
-.web {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  margin: 0 0 12px;
-  font-size: calc(13px + var(--up));
-}
-.web-a {
-  text-decoration: none;
-}
 .web-see {
   white-space: nowrap;
   text-underline-offset: 3px;
@@ -4167,20 +4161,25 @@ html {
     order: 5;
   }
   /* Right after Publish there is nothing to publish, and the message needs the room. */
-  .bar-status[data-state="pub"] ~ .bar-acts > :is(.btn-pub, .btn-sec:not(.btn-names)):disabled {
+  .bar-says:has(> [data-state="pub"]) ~ .bar-acts > :is(.btn-pub, .btn-sec:not(.btn-names)):disabled {
     display: none;
   }
-  .bar-status {
+  .bar-says {
     order: 3;
     flex: 1 1 0;
     min-width: 104px;
     min-height: 52px;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     align-content: center;
+    gap: 0;
+    line-height: 1.2;
+  }
+  .bar-status {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     justify-content: start;
     gap: 0 8px;
-    line-height: 1.2;
   }
   .bar-status > .dot {
     margin-top: 4px;
@@ -4209,7 +4208,8 @@ html {
     padding-block: 13px;
     margin-block: -13px;
   }
-  .bar-status > .web-see {
+  .bar-says > .web-see {
+    margin-inline-start: 16px;
     justify-self: start;
     min-height: 0;
     padding-block: 13px;
@@ -4229,10 +4229,6 @@ html {
   .mm {
     top: calc(var(--bar, 0px) + 4px);
     max-height: calc(100dvh - var(--bar, 0px) - 12px);
-  }
-  .web-a {
-    display: inline-flex;
-    align-items: center;
   }
 
   .ri-search {
@@ -4932,6 +4928,16 @@ a.row-a:hover,
   gap: 4px 14px;
   min-height: 2.4em;
 }
+.fld:has(> .end > .end-along) {
+  position: relative;
+}
+.end-along {
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
+}
 .li-until {
   grid-column: 1 / -1;
   margin: 0 0 12px;
@@ -5056,19 +5062,34 @@ a.row-a:hover,
     flex: 0 999 auto;
     min-width: 0;
   }
-  .bar-status {
+  .bar-says {
     flex: 1 1 250px;
     min-width: 150px;
     display: grid;
-    grid-template-columns: auto minmax(0, max-content);
+    grid-template-columns: auto auto minmax(0, max-content);
     justify-content: end;
     align-content: center;
     gap: 1px 8px;
     line-height: 1.3;
   }
+  /* The way to the website stands on its second line. */
+  .bar-status {
+    grid-area: 1 / 1 / span 2 / -1;
+    display: grid;
+    grid-template: subgrid / subgrid;
+  }
   .bar-status > :not(.dot) {
-    grid-column: 2;
+    grid-column: 2 / -1;
     justify-self: start;
+  }
+  .bar-says > .web-see {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .bar-says:has(> .web-see) small {
+    grid-column: 3;
+    grid-row: 2;
   }
   .bar-status > .dot + span {
     grid-row: 1;

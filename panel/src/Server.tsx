@@ -173,7 +173,7 @@ function Details({ health, doctor }: { readonly health: Health.Health; readonly 
         {doctor.checks.upload?.maxBytes !== undefined && (
           <>
             <dt>Dateien bis</dt>
-            <dd>{Kind.size(doctor.checks.upload.maxBytes)}</dd>
+            <dd>{Kind.limit(doctor.checks.upload.maxBytes)}</dd>
           </>
         )}
         {doctor.checks.php?.version !== undefined && (

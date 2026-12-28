@@ -20,6 +20,8 @@ export interface Item {
 
 export interface Nav {
   readonly areas: ReadonlyArray<Areas.Area>
+  /** The Page that shows an Area's entries to visitors, by its ID: it is the Area's other side, and not one more Page. */
+  readonly shows: ReadonlyMap<string, Areas.Area>
   readonly start: Item
   /** What people work on. */
   readonly work: ReadonlyArray<Item>
@@ -40,6 +42,12 @@ export const make = (loaded: Loaded): Nav => {
   const areas = Areas.all(loaded.dump)
   return {
     areas,
+    shows: new Map(
+      areas.toReversed().flatMap((area) => {
+        const page = Areas.above(area, loaded.dump, loaded.pages)
+        return page === undefined ? [] : [[page.id, area] as const]
+      }),
+    ),
     start: { key: "start", label: "Start", href: "#/", icon: "home" },
     work: [
       ...areas.map((area): Item => ({ key: area.name, label: area.label, href: Areas.href(area), icon: area.icon, count: countOf(area, loaded) })),
@@ -67,7 +75,7 @@ export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, n
     case "new":
       return route.template ?? "$pages"
     case "page":
-      return route.id === siteId ? "$site" : nav.areas.some((area) => area.name === page?.template) ? (page?.template ?? null) : "$pages"
+      return route.id === siteId ? "$site" : nav.areas.some((area) => area.name === page?.template) ? (page?.template ?? null) : (nav.shows.get(route.id)?.name ?? "$pages")
     case "pages":
       return "$pages"
     case "library":

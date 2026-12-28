@@ -30,7 +30,7 @@ for (const width of [390, 1440]) {
       await expect(status(page)).toContainText("Gespeichert")
       const show = share(page).getByRole("button", { name: "Jemandem zeigen" })
       await show.click()
-      await expect(share(page), "Whoever is on the team needs no link.").toContainText("auf der Startseite unter „Noch nicht online“")
+      await expect(share(page), "Nobody else is on the team who would need none.").toContainText("Außer dir hat noch niemand einen Zugang.")
       await share(page).getByRole("button", { name: "Vorschau-Link für alle anderen erstellen" }).click()
       const link = share(page).getByLabel("Vorschau-Link für alle anderen")
       const url = new URL(await link.inputValue())

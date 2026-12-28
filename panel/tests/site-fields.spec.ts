@@ -48,8 +48,8 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Veröffentlicht. Alle Seiten zeigen es so.")
       for (const path of ["/", "/termine/", "/en/"]) expect(await (await page.request.get(`${site.url}${path}`)).text()).toContain("+49 4651 111111")
 
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
-      const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
+      const asks = page.getByRole("dialog", { name: /^Letzte Änderung(en)? zurücknehmen\?$/ })
       await expect(asks).toContainText("Du hast „Name und Kontakt“ heute, ")
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       await expect(status(page)).toContainText("Zurückgenommen. Alle Seiten sind wieder wie vorher.")

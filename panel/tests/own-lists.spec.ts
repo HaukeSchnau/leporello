@@ -191,7 +191,7 @@ for (const width of [1440, 390]) {
       await shot(page, "own-pictures", width)
       await first.getByLabel("Name").fill("Harbour bakers")
       const [photo] = [await site.photo("logo.jpg", 400, 300)]
-      await list.getByLabel("Fotos hinzufügen").first().setInputFiles(photo)
+      await list.getByLabel("Fotos hochladen").first().setInputFiles(photo)
       await expect(list.locator(".lst-grid > li")).toHaveCount(3)
       // The new photo has no alt text yet, which the Schema asks for: the bar leads to its entry.
       await page.locator(".bar-why").click()

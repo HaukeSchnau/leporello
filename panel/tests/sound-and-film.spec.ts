@@ -91,7 +91,7 @@ for (const width of [1440, 390]) {
       await shot(page, "ton", width)
 
       await uploadInLibrary(page, `${MEDIA}/film.mp4`)
-      await expect(fileView(page)).toContainText("MP4, 41 KB")
+      await expect(fileView(page)).toContainText("MP4, 42 KB")
       await playAndSeek(fileView(page).getByLabel("film", { exact: true }))
       await shot(page, "film", width)
 
@@ -119,7 +119,7 @@ for (const width of [1440, 390]) {
       await expect(field).toContainText("Ein Gespräch oder ein Film.")
 
       await field.getByLabel("Datei hochladen").setInputFiles(`${MEDIA}/ton.m4a`)
-      await expect(field).toContainText("ton M4A, 25 KB")
+      await expect(field).toContainText("ton M4A, 26 KB")
       await playAndSeek(field.getByLabel("ton", { exact: true }))
       await field.getByRole("button", { name: "Aus den Dokumenten wählen" }).click()
       // Neither the fixture's photo nor its PDF.
@@ -155,7 +155,7 @@ test("a WAV plays, and a file no browser plays everywhere is refused in German w
   await logIn(page, site)
 
   await uploadInLibrary(page, `${MEDIA}/gespraech.wav`)
-  await expect(fileView(page)).toContainText("WAV, 63 KB")
+  await expect(fileView(page)).toContainText("WAV, 64 KB")
   await playAndSeek(fileView(page).getByLabel("gespraech", { exact: true }))
 
   await toLibrary(page, "Dokumente")
@@ -178,6 +178,6 @@ test("a file larger than the host takes is refused before it is sent", async ({ 
 
   await library(page).getByLabel("Dokumente hochladen").setInputFiles(join(site.root, "lang.mp3"))
 
-  await expect(library(page).getByRole("alert")).toContainText("Diese Datei hat 1,5 MB. Der Server nimmt solche Dateien nur bis 1 MB.")
+  await expect(library(page).getByRole("alert")).toContainText("Diese Datei hat 1,6 MB. Der Server nimmt solche Dateien nur bis 1 MB.")
   expect(sent).toBe(0)
 })

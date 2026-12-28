@@ -259,6 +259,23 @@ export const startAtom = Atom.family((path: string) =>
   }),
 )
 
+/** Whether the end at `path` changed only because its start moved by as many days. */
+export const alongAtom = Atom.family((path: string) =>
+  Atom.make((get): boolean => {
+    const open = editing(get(openAtom))
+    return open !== undefined && isAlong(open, path)
+  }),
+)
+
+const isAlong = (open: Editing, path: string): boolean => {
+  const field = FieldPath.translation(path) === undefined ? fieldOf(open, path) : undefined
+  if (field?.type !== "date" || field.after === undefined || open.created) return false
+  const was = { ...open, draft: { ...open.draft, values: open.draft.before } }
+  const [start, end] = [siblingOf(path, field.after), path].map((at) => [valueAt(was, at), valueAt(open, at)] as const)
+  const [from, to] = start ?? []
+  return Predicate.isString(from) && Predicate.isString(to) && Predicate.isString(end?.[0]) && end[1] !== end[0] && movedBy(end[0], from, to) === end[1]
+}
+
 /** Whether the other entries of the list around a link Field all lead to other websites, so that this one most likely does. */
 export const besideWebsitesAtom = Atom.family((path: string) =>
   Atom.make((get): boolean => {
@@ -713,7 +730,10 @@ export const pageChangeAtom = Atom.make((get): "create" | "delete" | null => {
 /** The Status of a Page that is offline is no change that waits: it says what the Page comes back as. */
 export const waitingAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
-  return open === undefined ? 0 : Draft.changesOf(open.draft).filter((change) => !(open.live === "draft" && change.page === undefined && change.field === "$status")).length
+  if (open === undefined) return 0
+  // An end that went along with its start is no change the person made.
+  const isOwn = (change: Draft.Change) => change.page !== undefined || (!(open.live === "draft" && change.field === "$status") && (change.lang !== undefined || !isAlong(open, change.field)))
+  return Draft.changesOf(open.draft).filter(isOwn).length
 })
 
 /** What of a set moved on the live Site and needs a decision. When a colleague made the Page just what the person wants, nothing does. */
@@ -736,11 +756,16 @@ const heard = (open: Editing, { changeSet, translations, status, others }: Api.S
 /** Records the person left whose last edits the server did not take. The browser keeps those until the record opens again. */
 export const leftAtom = Atom.make<ReadonlyArray<{ readonly page: string; readonly title: string }>>([]).pipe(Atom.keepAlive)
 
-/** The draft the person discarded last, which "Rückgängig" brings back while `notice` stands. */
-export const discardedAtom = Atom.make<{ readonly page: string; readonly id: string | null; readonly rev: number; readonly unsaved: Draft.Unsaved; readonly notice: string } | null>(null).pipe(Atom.keepAlive)
+/** A draft that is gone, as the way back needs it: the server's set, and what that never took. */
+interface Dropped {
+  readonly page: string
+  readonly id: string | null
+  readonly rev: number
+  readonly unsaved: Draft.Unsaved
+}
 
-/** A Page the editor deleted with their last Publish, which "Rückgängig" brings back. */
-export const goneAtom = Atom.make<{ readonly page: string; readonly id: string } | null>(null).pipe(Atom.keepAlive)
+/** The draft the person discarded last, which "Rückgängig" brings back while `notice` stands. */
+export const discardedAtom = Atom.make<(Dropped & { readonly notice: string }) | null>(null).pipe(Atom.keepAlive)
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect))
 
@@ -824,7 +849,7 @@ export const make = (options: {
   readonly onUnauthorized: (failure: Api.Unauthorized) => void
   readonly onPublished: () => void
   /** The open record is gone, deleted or discarded; `notice` says so. */
-  readonly onGone: (notice: string, record: string) => void
+  readonly onGone: (notice: string | null, record: string) => void
 }) => {
   const { registry, csrf } = options
   const embeds = options.dump.embeds
@@ -1469,10 +1494,10 @@ export const make = (options: {
   }
 
   /** The record is off the Site. Someone who went on to another one meanwhile stays there. */
-  const gone = (here: boolean, notice: string, record: string) => {
+  const gone = (here: boolean, notice: string | null, record: string) => {
     options.onPublished()
     lost(record)
-    if (!here) return registry.set(noticeAtom, notice)
+    if (!here) return notice === null ? undefined : registry.set(noticeAtom, notice)
     looks++
     registry.set(openAtom, { kind: "none" })
     options.onGone(notice, record)
@@ -1604,12 +1629,8 @@ export const make = (options: {
     const here = look()
     const result = await putOnline(Api.publish({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
-      gone(
-        here(),
-        `„${titleOf(target)}“ ist gelöscht und liegt im Papierkorb.`,
-        target.page,
-      )
-      return registry.set(goneAtom, { page: target.page, id: result.success })
+      gone(here(), null, target.page)
+      return deleted(target.page, titleOf(target), null)
     }
     if (Result.isSuccess(result)) {
       for (const [key, value] of Object.entries(target.draft.values)) {
@@ -1814,26 +1835,45 @@ export const make = (options: {
     }
   })
 
-  /** "Rückgängig" for a Page the last Publish deleted: the Page comes back, and the panel opens it. */
-  const revertGone = async () => {
-    const gone = registry.get(goneAtom)
-    if (gone === null) return
+  /** Says that a record is deleted, with "Rückgängig", which brings back what the person had begun on it too. */
+  const deleted = (record: string, title: string, draft: Dropped | null) =>
+    files.say(`„${title}“ ist gelöscht und liegt im Papierkorb.`, async () => {
+      const back = await run(Api.bringBack({ csrf, record }))
+      if (Result.isFailure(back) || back.success.result === "cannot") {
+        const why = Result.isFailure(back) ? files.why(back.failure) : back.success.result === "cannot" ? back.success.error : null
+        return why === null ? undefined : files.say(why)
+      }
+      noLonger.delete(record)
+      const failure = draft === null ? null : await restored(draft)
+      options.onPublished()
+      const said = failure === null ? null : files.why(failure)
+      files.say(`„${title}“ ist wieder da.${said === null ? "" : ` Deine Änderungen daran liegen noch im Papierkorb. ${said}`}`, null, record.startsWith("md_") ? `#/medien/${record}` : `#/seiten/${record}`)
+    })
+
+  /**
+   * Deletes a Page at once, open or not, and goes on to `next`, the list it was in. The answer is why it is still
+   * there, or null.
+   */
+  const deletePage = async (page: Pick<Api.PageSummary, "id" | "title">, along: ReadonlyArray<string>, next: string): Promise<string | null> => {
+    clearTimeout(timer)
+    // What the server can take is in the draft first, so the way back brings it too.
+    if (current()?.page === page.id) await flush()
+    const open = current()?.page === page.id ? current() : undefined
     const here = look()
-    const result = await run(Api.revert({ csrf, page: gone.page, id: gone.id }))
-    if (Result.isFailure(result)) {
-      if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
-      // A conflict means someone put a Page there since: the panel can't show it without a Page to open.
-      return registry.set(noticeAtom, result.failure._tag === "Api.Refused" ? result.failure.message : "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
-    }
-    registry.set(goneAtom, null)
-    noLonger.delete(gone.page)
+    const result = await run(Api.deletePage({ csrf, page: page.id, files: along }))
+    if (Result.isFailure(result)) return files.why(result.failure)
+    const unsaved = open === undefined ? { values: {}, before: {}, saved: {} } : Draft.unsaved(open.draft)
+    dropCopy(ownKey(page.id))
+    seen.delete(page.id)
     options.onPublished()
-    const media = gone.page.startsWith("md_")
-    const notice = `${media ? "Die Datei" : "Die Seite"} ist wieder da.`
-    if (!here()) return registry.set(noticeAtom, notice)
-    // The route opens the record; the notice waits for it.
-    arriving = notice
-    window.location.hash = media ? `#/medien/${gone.page}` : `#/seiten/${gone.page}`
+    lost(page.id)
+    if (open !== undefined && here()) {
+      looks++
+      registry.set(openAtom, { kind: "none" })
+      window.location.hash = next
+    }
+    deleted(page.id, page.title ?? "Ohne Titel", result.success === null && Object.keys(unsaved.values).length === 0 ? null : { page: page.id, id: result.success, rev: open?.draft.rev ?? 0, unsaved })
+    return null
   }
 
   /** Leaves the live Site as it is and drops the revert that conflicted. */
@@ -2037,6 +2077,14 @@ export const make = (options: {
     schedule()
   }
 
+  /** Takes back every step after `step`, which `lastStepAtom` gave, or all of them when it was null. */
+  const undoTo = (step: unknown) => {
+    const steps = current()?.draft.steps ?? []
+    const at = steps.findIndex((candidate) => candidate === step)
+    if (step !== null && at === -1) return
+    for (let left = steps.length - 1 - at; left > 0; left--) undo()
+  }
+
   const redo = () => {
     const open = current()
     registry.update(openAtom, (now) => updateDraft(now, Draft.redo))
@@ -2058,24 +2106,6 @@ export const make = (options: {
 
   const settle = () => {
     registry.update(openAtom, (open) => (editing(open)?.draft.typing === null ? open : updateDraft(open, Draft.settle)))
-    void flush()
-  }
-
-  /** Deletes the open Page at the next Publish, as one undo step. */
-  const deletePage = () => {
-    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $page: null, $path: null })))
-    void flush()
-  }
-
-  /** Deletes a file together with the Page being deleted, or keeps it again, as one undo step. */
-  const deleteWithPage = (file: Api.MediaFile, along: boolean) => {
-    const key = Draft.otherKey(file.id, "$media")
-    registry.update(openAtom, (open) =>
-      updateDraft(open, (draft) => {
-        const held = Draft.withKeys(Draft.settle(draft), { [key]: file.record })
-        return Draft.settle(Draft.edit(held, key, along ? null : held.before[key]))
-      }),
-    )
     void flush()
   }
 
@@ -2168,22 +2198,29 @@ export const make = (options: {
     registry.set(noticeAtom, notice)
   })
 
+  /** Makes a draft that is gone the person's draft again. The answer is what kept it from that, or null. */
+  const restored = async ({ page, id, rev, unsaved }: Dropped) => {
+    if (id !== null) {
+      const result = await run(Api.restoreDraft({ csrf, page, id }))
+      if (Result.isFailure(result)) return result.failure
+    }
+    // What the server never took comes back as what the browser kept of the set the server has again.
+    if (Object.keys(unsaved.values).length > 0) writeCopy({ ...unsaved, key: newKey(page), changeSet: id, rev: id === null ? 0 : rev + 1, offered: false, labels: {} })
+    return null
+  }
+
   /** Has the draft back that was discarded last, as it was. */
   const restoreDiscarded = async () => {
     const discarded = registry.get(discardedAtom)
     if (discarded === null) return
-    const { page, id, rev, unsaved } = discarded
-    if (id !== null) {
-      const result = await run(Api.restoreDraft({ csrf, page, id }))
-      if (Result.isFailure(result)) {
-        if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
-        return registry.set(noticeAtom, result.failure._tag === "Api.Refused" ? result.failure.message : "Das hat nicht geklappt. Versuch es gleich noch einmal.")
-      }
+    const { page } = discarded
+    const failure = await restored(discarded)
+    if (failure !== null) {
+      if (failure._tag === "Api.Unauthorized") return unauthorized(failure)
+      return registry.set(noticeAtom, failure._tag === "Api.Refused" ? failure.message : "Das hat nicht geklappt. Versuch es gleich noch einmal.")
     }
     registry.set(discardedAtom, null)
     noLonger.delete(page)
-    // What the server never took comes back as what the browser kept of the set the server has again.
-    if (Object.keys(unsaved.values).length > 0) writeCopy({ ...unsaved, key: newKey(page), changeSet: id, rev: id === null ? 0 : rev + 1, offered: false, labels: {} })
     const notice = "Der Entwurf ist wieder da."
     options.onPublished()
     if (current()?.page === page) return open(page, notice)
@@ -2343,7 +2380,6 @@ export const make = (options: {
     recheck,
     resolveMoved,
     revert,
-    revertGone,
     cancelRevert,
     decide,
     dropGone,
@@ -2361,11 +2397,11 @@ export const make = (options: {
     openAt,
     openSiteField,
     undo,
+    undoTo,
     redo,
     onHistoryKey,
     settle,
     deletePage,
-    deleteWithPage,
     bringBack,
     takeOver,
     keepPage,

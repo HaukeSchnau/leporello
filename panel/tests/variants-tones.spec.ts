@@ -109,7 +109,7 @@ for (const viewport of [
       ])
       expect(await live(site, HERO)).toEqual(["schlicht", "hell"])
 
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       await expect(status(page)).toContainText("Zurückgenommen")
       expect(await live(site, HERO)).toEqual(["geteilt", "dunkel"])

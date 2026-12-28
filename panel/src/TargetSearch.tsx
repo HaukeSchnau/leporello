@@ -40,6 +40,8 @@ export function TargetSearch<O extends Option = Option>(props: {
   /** Takes what was typed as the person goes on to something else. The search closes once their press is over. */
   readonly onLeave?: (option: O) => void
   readonly onClose: () => void
+  /** What Enter would take now, for a window whose own button takes it too. */
+  readonly onMarked?: (option: O | undefined) => void
   readonly onQuery?: (query: string) => void
   /** What to say below the list in place of how many there are, such as that more is on its way. */
   readonly note?: string | undefined
@@ -51,12 +53,16 @@ export function TargetSearch<O extends Option = Option>(props: {
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState(props.start ?? "")
   const [at, setAt] = useState(0)
+  const [moved, setMoved] = useState(false)
   const [chosen, setChosen] = useState(props.startTab)
   const tab = props.tabs.find(({ key }) => key === chosen) ?? props.tabs[0]
   const typed = props.typed?.(query)
   const all = useMemo(() => tab?.options(query) ?? [], [tab, query])
   const options = [...(typed === undefined ? [] : [typed]), ...all.slice(0, SHOWN)]
-  const active = options[Math.min(at, options.length - 1)]
+  // What is marked is what Enter and the window's button take, so nothing is before the person has said what they look for.
+  const active = query.trim() === "" && !moved ? undefined : options[Math.min(at, options.length - 1)]
+  const { onMarked } = props
+  useEffect(() => onMarked?.(active), [onMarked, active?.id])
   useEffect(() => {
     document.getElementById(`${id}-${at}`)?.scrollIntoView({ block: "nearest" })
   }, [id, at])
@@ -66,8 +72,10 @@ export function TargetSearch<O extends Option = Option>(props: {
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
-    if (event.key === "ArrowDown") setAt(Math.min(at + 1, Math.max(0, options.length - 1)))
-    else if (event.key === "ArrowUp") setAt(Math.max(0, at - 1))
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      setMoved(true)
+      if (active !== undefined) setAt(event.key === "ArrowDown" ? Math.min(at + 1, options.length - 1) : Math.max(0, at - 1))
+    }
     else if (event.key === "Enter") {
       if (active !== undefined) props.onChoose(active)
     } else if (event.key === "Escape" && props.close !== null) props.onClose()

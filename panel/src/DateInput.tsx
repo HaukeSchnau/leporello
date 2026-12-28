@@ -149,7 +149,8 @@ function OwnDate({ field, path, controller, box, labeled }: DateProps) {
   return labeled(
     <div className="day-time">
       <DateBox type="date" box={box} value={day} onChange={(next) => write(joined(next, time))} />
-      <TimeBox box={unnamed} label={`Uhrzeit für „${field.label}“`} value={time} onChange={(next) => write(joined(day, next))} />
+      {/* What is missing is the day. A time nobody has to give is not wrong for that. */}
+      <TimeBox box={day === "" && time === "" ? { ...unnamed, className: "in", "aria-invalid": false } : unnamed} label={`Uhrzeit für „${field.label}“`} value={time} onChange={(next) => write(joined(day, next))} />
     </div>,
   )
 }
@@ -176,6 +177,7 @@ function EndDate({ field, path, controller, box, labeled, start }: DateProps & {
     setShown(next)
     controller.writeDate(path, next, value)
   }
+  const along = useAtomValue(Editor.alongAtom(path))
   const { id, ...unnamed } = box
   return labeled(
     <>
@@ -195,6 +197,8 @@ function EndDate({ field, path, controller, box, labeled, start }: DateProps & {
           />
           {hasTimes ? "An einem anderen Tag" : "Dauert mehrere Tage"}
         </label>
+        {/* On the line of the label, where it moves nothing. */}
+        {along && <small className="end-along" role="status">mit dem Beginn verschoben</small>}
       </div>
       {isElsewhere && (
         <DateBox

@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
-import { type FormEvent, type ReactNode, useContext, useEffect, useState } from "react"
+import { type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { type Handed, HandOver } from "./Blatt.tsx"
@@ -19,6 +19,8 @@ import { Typed } from "./Typed.ts"
 type Asked =
   | { readonly kind: "password" | "phone" | "end"; readonly account: Api.AccountEntry }
   | { readonly kind: "sheet"; readonly handed: Handed }
+  /** Closed before it was printed or its link copied. It shows no second time. */
+  | { readonly kind: "unused"; readonly handed: Handed }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })
 const until = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" })
@@ -56,14 +58,16 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
     setProblem(null)
     setAsked(next)
   }
+  const isUsed = useRef(false)
   const close = () => {
     setProblem(null)
-    setAsked(null)
+    setAsked((now) => (now?.kind === "sheet" && !isUsed.current ? { kind: "unused", handed: now.handed } : null))
   }
   const hand =
     (reason: Handed["reason"]) =>
     ({ account, link }: Api.AccountWithLink) => {
       replace(account)
+      isUsed.current = false
       setAsked({ kind: "sheet", handed: { reason, account, link } })
     }
 
@@ -116,7 +120,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
         <span className="row-n">{account.name ?? account.email}</span>
         <small>
           {account.name !== null && `${account.email} · `}
-          {account.status === "disabled" ? "Kommt nicht mehr hinein" : `Darf ${People.may[account.role]}`}
+          {account.status === "disabled" ? (account.wasIn ? "Kommt nicht mehr hinein" : "Einladung zurückgezogen, war nie hier") : `Darf ${People.may[account.role]}`}
         </small>
         {account.enrolling && <small>Hat ein Passwort, muss aber den letzten Schritt der Anmeldung noch machen</small>}
         {account.recovered !== undefined && (
@@ -174,8 +178,8 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
       )}
       {ended.length > 0 && (
         <>
-          <h2>Nicht mehr dabei</h2>
-          <ul className="rows" aria-label="Nicht mehr dabei">
+          <h2>Ohne Zugang</h2>
+          <ul className="rows" aria-label="Ohne Zugang">
             {ended.map((account) => line(account, button("Wieder zulassen", () => setDisabled(account.id, false))))}
           </ul>
         </>
@@ -225,6 +229,8 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
             busy={busy}
             problem={problem}
             onClose={close}
+            onUse={() => void (isUsed.current = true)}
+            onBack={(handed) => setAsked({ kind: "sheet", handed })}
             onPassword={newLink}
             onPhone={(account, proof) => void run(Api.recover({ csrf, account: account.id, proof }), hand("phone"))}
             onEnd={(account) => setDisabled(account.id, true)}
@@ -248,6 +254,8 @@ const titleOf = (asked: Asked): string => {
       return invited(asked.account) ? `Einladung von ${asked.account.displayName} zurückziehen?` : `Zugang von ${asked.account.displayName} beenden?`
     case "sheet":
       return `Das Blatt für ${asked.handed.account.displayName}`
+    case "unused":
+      return "Noch nicht gedruckt und kein Link kopiert"
   }
 }
 
@@ -258,12 +266,28 @@ function Question(props: {
   readonly busy: boolean
   readonly problem: string | null
   readonly onClose: () => void
+  readonly onUse: () => void
+  readonly onBack: (handed: Handed) => void
   readonly onPassword: (account: Api.AccountEntry) => unknown
   readonly onPhone: (account: Api.AccountEntry, proof: Api.Proof) => void
   readonly onEnd: (account: Api.AccountEntry) => unknown
 }) {
   const { asked, busy, problem, onClose } = props
-  if (asked.kind === "sheet") return <HandOver handed={asked.handed} siteName={props.siteName} onDone={onClose} />
+  if (asked.kind === "sheet") return <HandOver handed={asked.handed} siteName={props.siteName} onUse={props.onUse} onDone={onClose} />
+  if (asked.kind === "unused")
+    return (
+      <>
+        <p className="rg-p">Ohne das Blatt oder den Link kommt {People.called(asked.handed.account.displayName)} nicht hinein, und beides siehst du nur jetzt.</p>
+        <div className="dlg-b">
+          <button className="btn-pri" type="button" onClick={() => props.onBack(asked.handed)}>
+            Zurück zum Blatt
+          </button>
+          <button className="btn-sm" type="button" onClick={onClose}>
+            Trotzdem schließen
+          </button>
+        </div>
+      </>
+    )
   const { account } = asked
   const name = People.called(account.displayName)
   if (asked.kind === "phone")

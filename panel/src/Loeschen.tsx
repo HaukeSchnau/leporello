@@ -1,17 +1,20 @@
-import { useAtomValue } from "@effect/atom-react"
-import { useEffect, useState } from "react"
-import { Api } from "./Api.ts"
-import type { Editor } from "./Editor.ts"
+import { RegistryContext, useAtomValue } from "@effect/atom-react"
+import { useContext, useEffect, useState } from "react"
+import type { Api } from "./Api.ts"
+import { Areas } from "./Areas.ts"
+import type { Dump } from "./Dump.ts"
+import { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Link } from "./Link.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Press } from "./Press.tsx"
+import { Problem } from "./Problem.tsx"
 import { Modal } from "./RichTextInput.tsx"
 
-// The question before files are deleted: what else changes on the website, and what stays and why. The server
-// works it out (src/Changes/FileDeletion.php), so the answer is what happens.
+// The one question before something is deleted. Of files it says what else changes on the website, and what stays and
+// why. The server works that out (src/Changes/FileDeletion.php), so the answer is what happens.
 
 const WORDS = { document: ["Dokument", "Dokumente"], photo: ["Foto", "Fotos"], file: ["Datei", "Dateien"] } as const
 
@@ -21,8 +24,6 @@ const counted = (files: ReadonlyArray<Api.MediaFile>, count: number): string => 
   const [one, many] = WORDS[kinds.size === 1 && only !== undefined ? only : "file"]
   return count === 1 ? `1 ${one}` : `${count} ${many}`
 }
-
-const pageName = (page: Api.UsedOn) => page.title ?? PageTree.url(page.path)
 
 export function Deletion(props: { readonly files: ReadonlyArray<string>; readonly controller: Editor.Controller; readonly onClose: () => void; readonly onDone?: () => void; readonly next?: string }) {
   const { controller, onClose } = props
@@ -79,7 +80,7 @@ export function Deletion(props: { readonly files: ReadonlyArray<string>; readonl
       )}
       {!nothing && (
         <p className="rg-p">
-          {plan.pages.length === 0 ? `Auf der Website ändert sich nichts, ${single ? "es steht" : "sie stehen"} auf keiner Seite.` : `${single ? "Der Eintrag verschwindet" : "Die Einträge verschwinden"} auch auf: ${plan.pages.map(pageName).join(", ")}.`}{" "}
+          {plan.pages.length === 0 ? `Auf der Website ändert sich nichts, ${single ? "es steht" : "sie stehen"} auf keiner Seite.` : `${single ? "Der Eintrag verschwindet" : "Die Einträge verschwinden"} auch auf: ${plan.pages.map(PageTree.called).join(", ")}.`}{" "}
           {single ? "Danach liegt es im Papierkorb" : "Danach liegen sie im Papierkorb"} und {single ? "lässt sich" : "lassen sich"} zurückholen.
         </p>
       )}
@@ -98,7 +99,7 @@ export function Deletion(props: { readonly files: ReadonlyArray<string>; readonl
                     {kept.pages.map((page, i) => (
                       <span key={page.page}>
                         {i > 0 && ", "}
-                        <a href={`#/seiten/${page.page}`}>{pageName(page)}</a>
+                        <a href={`#/seiten/${page.page}`}>{PageTree.called(page)}</a>
                       </span>
                     ))}
                     .
@@ -125,6 +126,81 @@ export function Deletion(props: { readonly files: ReadonlyArray<string>; readonl
           </>
         )}
       </div>
+    </Modal>
+  )
+}
+
+/** What a Page is called where it is deleted: an entry of an Area by its Template's name, and any other a Page. */
+export const nounOf = (template: Dump.Template | undefined): string => (template?.area === undefined ? "Seite" : template.label)
+
+const NOTHING: ReadonlyArray<string> = []
+
+/** The one question before a Page is deleted, from its settings and from the list of its Area. It says whose work goes too, and offers the files that stand on no other Page. */
+export function PageDeletion({ page, controller, onClose }: { readonly page: Api.PageSummary; readonly controller: Editor.Controller; readonly onClose: () => void }) {
+  const registry = useContext(RegistryContext)
+  const library = useAtomValue(Library.libraryAtom)
+  const auth = useAtomValue(Panel.authAtom)
+  const open = useAtomValue(Editor.openAtom)
+  const count = useAtomValue(Editor.countAtom)
+  const [along, setAlong] = useState(NOTHING)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  useEffect(() => Library.load(registry), [registry])
+  if (auth.kind !== "in") return null
+  const area = Areas.all(auth.dump).find(({ name }) => name === page.template)
+  const noun = nounOf(auth.dump.templates[page.template])
+  const drafts = auth.drafts.filter((draft) => draft.record === page.id)
+  const isBegun = open.kind === "editing" && open.page === page.id ? count > 0 : drafts.some(({ mine }) => mine)
+  const others = [...new Set(drafts.filter(({ mine }) => !mine).map(({ by }) => by))]
+  const only = library.kind === "loaded" ? library.files.filter((file) => file.uses?.length === 1 && file.uses[0]?.page === page.id) : []
+  const confirm = async () => {
+    setBusy(true)
+    const failure = await controller.deletePage(page, along, area === undefined ? "#/seiten" : Areas.href(area))
+    setBusy(false)
+    if (failure === null) onClose()
+    else setProblem(failure)
+  }
+  return (
+    <Modal title={`${noun} „${page.title ?? "Ohne Titel"}“ löschen?`} onClose={onClose}>
+      {library.kind === "loading" ? (
+        // The files come with it, and would push the buttons away.
+        <p className="hint" role="status">
+          Einen Moment …
+        </p>
+      ) : (
+        <>
+          <p className="rg-p">
+            {page.status === "draft" ? "Besucher sehen das schon jetzt nicht." : "Besucher sehen das dann sofort nicht mehr."} Es liegt danach im Papierkorb, und du kannst es zurückholen
+            {isBegun ? ", auch was du hier geändert und noch nicht veröffentlicht hast" : ""}.
+          </p>
+          {others.length > 0 && (
+            <p className="rg-p">
+              {others.join(" und ")} {others.length === 1 ? "hat" : "haben"} hier etwas geändert, das noch nicht online ist.
+            </p>
+          )}
+          {only.length > 0 && (
+            <fieldset className="del-files">
+              <legend className="fld-l">{only.length === 1 ? "Diese Datei steht nur hier. Auch löschen?" : "Diese Dateien stehen nur hier. Auch löschen?"}</legend>
+              {only.map((file) => (
+                <label className="del-file" key={file.id}>
+                  <input type="checkbox" checked={along.includes(file.id)} onChange={(event) => setAlong(event.currentTarget.checked ? [...along, file.id] : along.filter((id) => id !== file.id))} />
+                  {file.thumbnail !== null && file.type.startsWith("image/") && <img className="img-thumb" src={file.thumbnail} alt="" />}
+                  <span>{Link.fileName(file)}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <Problem problem={problem} />
+          <div className="dlg-b">
+            <Press className="btn-pri" running={busy} onPress={confirm}>
+              {noun} löschen
+            </Press>
+            <button className="btn-sm" type="button" onClick={onClose}>
+              Abbrechen
+            </button>
+          </div>
+        </>
+      )}
     </Modal>
   )
 }

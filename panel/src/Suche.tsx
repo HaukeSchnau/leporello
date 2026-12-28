@@ -9,6 +9,7 @@ import type { Editor } from "./Editor.ts"
 import { Finder } from "./Finder.ts"
 import { Icon, type IconName } from "./Icon.tsx"
 import { Library } from "./Library.ts"
+import { Narrowed } from "./Narrowed.ts"
 import type { Nav } from "./Nav.ts"
 import { PageTree } from "./PageTree.ts"
 import { Recent } from "./Recent.ts"
@@ -79,7 +80,7 @@ const CHANGE = "Was möchtest du ändern?"
 const NONE: ReadonlyArray<Api.MediaFile> = []
 
 /** What a person can start, and where they can go, by the words they may use for it. */
-const actions = (nav: Nav.Nav, admin: boolean): { readonly toDo: ReadonlyArray<Finder.Action>; readonly toGo: ReadonlyArray<Finder.Action> } => {
+const actions = (nav: Nav.Nav, admin: boolean, hasMenu: boolean): { readonly toDo: ReadonlyArray<Finder.Action>; readonly toGo: ReadonlyArray<Finder.Action> } => {
   const go = (title: string, href: string, icon: IconName, also = ""): Finder.Action => ({ id: `go ${href}`, group: GO, title, href, icon, also })
   return {
     toDo: [
@@ -88,6 +89,8 @@ const actions = (nav: Nav.Nav, admin: boolean): { readonly toDo: ReadonlyArray<F
     ],
     toGo: [
       ...[nav.start, ...nav.work, ...nav.foot].map((item) => ({ ...go(item.label, item.href, item.icon), ...(item.outside === true ? { outside: true } : {}) })),
+      // Whether a Page is in it stands in the Page's own settings, and its order is that of the list.
+      ...(hasMenu ? [{ ...go("Menü", "#/seiten", "list", "navigation hauptmenü menüpunkt reihenfolge"), detail: "Was darin steht: Seite öffnen, dann „Einstellungen“" }] : []),
       go("Geplante Änderungen", "#/geplant", "clock", "einplanen zeitplan"),
       go("Passwort ändern", "#/passwort", "key", "kennwort"),
       go("Dein Name", "#/name", "people", "heißen umbenennen"),
@@ -131,10 +134,10 @@ function Palette(props: Props & { readonly changes: boolean; readonly onClose: (
         today,
         files,
         site: values === null ? [] : Finder.siteHits(site?.title ?? "Auf allen Seiten", dump.site?.fields ?? [], values),
-        ...(changes ? { toDo: places(nav, pages), toGo: [] } : actions(nav, session.account.role === "admin")),
+        ...(changes ? { toDo: places(nav, pages), toGo: [] } : actions(nav, session.account.role === "admin", Object.values(dump.templates).some(({ menuField }) => menuField !== undefined))),
         recent: changes ? recent.filter((id) => pages.some((page) => page.id === id && page.path !== "home")) : recent,
       }),
-    [nav, pages, today, files, values, site?.title, dump.site, session.account.role, changes, recent],
+    [nav, pages, today, files, values, site?.title, dump, session.account.role, changes, recent],
   )
   const [query, setQuery] = useState("")
   const texts = Texts.useTexts(query)
@@ -145,6 +148,7 @@ function Palette(props: Props & { readonly changes: boolean; readonly onClose: (
   const choose = (hit: Finder.Hit) => {
     if (hit.rest !== undefined) return setOpened({ query: hit.rest, groups: [...(opened.query === hit.rest ? opened.groups : []), hit.group] })
     onClose()
+    Narrowed.forget(registry)
     if (hit.at !== undefined) {
       registry.set(Versions.shownAtom, false)
       controller.openAt(hit.at.page, hit.at.field, Texts.aim(hit.excerpt ?? []), hit.at.lang)

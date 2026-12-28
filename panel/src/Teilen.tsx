@@ -11,6 +11,13 @@ import { Problem } from "./Problem.tsx"
 const when = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" })
 const at = (time: string) => when.format(new Date(time))
 
+/** How many of the team a sentence names before it counts the rest. */
+const NAMED = 5
+
+const AND = new Intl.ListFormat("de")
+
+const named = (team: ReadonlyArray<string>) => AND.format(team.length > NAMED + 1 ? [...team.slice(0, NAMED), `${team.length - NAMED} weitere aus deinem Team`] : team)
+
 /** Who may look at the editor's draft of the open Page before it is online, and how. */
 export function Teilen(props: { readonly page: string; readonly csrf: string }) {
   // Only a draft the server holds can be shared; the first autosave may still be on its way.
@@ -20,7 +27,7 @@ export function Teilen(props: { readonly page: string; readonly csrf: string }) 
     <PreviewLinks
       record={props.page}
       csrf={props.csrf}
-      team="Dein Team braucht keinen Link: Jeder findet deinen Entwurf auf der Startseite unter „Noch nicht online“."
+      hasTeam
       shows="die Website mit deinen Änderungen"
       ends="oder bis du veröffentlichst"
     />
@@ -36,8 +43,8 @@ export function PreviewLinks(props: {
   /** The Page whose draft it is, or the Proposal. */
   readonly record: string
   readonly csrf: string
-  /** Who sees it without a link. */
-  readonly team?: string
+  /** Whether the team finds it on the start page, and needs no link. */
+  readonly hasTeam?: boolean
   /** What the link shows, and what ends it early, in the sentence that hands it over. */
   readonly shows: string
   readonly ends: string
@@ -46,6 +53,7 @@ export function PreviewLinks(props: {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [links, setLinks] = useState<ReadonlyArray<Api.PreviewLink> | null>(null)
+  const [team, setTeam] = useState<ReadonlyArray<string>>([])
   const [copied, setCopied] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const { record: page, csrf } = props
@@ -71,7 +79,11 @@ export function PreviewLinks(props: {
 
   useEffect(() => {
     let current = true
-    if (open) void run(Api.previewLinks(page), (now) => current && setLinks(now))
+    if (open) void run(Api.previewLinks(page), (now) => {
+      if (!current) return
+      setTeam(now.team ?? [])
+      setLinks(now.links)
+    })
     return () => {
       current = false
     }
@@ -94,7 +106,12 @@ export function PreviewLinks(props: {
       </div>
       {open && (
         <div className="teilen-new" id={id}>
-          {props.team !== undefined && <p>{props.team}</p>}
+          {links === null && problem === null && <p className="hint" aria-busy="true">Einen Moment …</p>}
+          {links !== null && props.hasTeam === true && (
+            <p>
+              {team.length === 0 ? "Außer dir hat noch niemand einen Zugang." : `${named(team)} ${team.length === 1 ? "braucht" : "brauchen"} keinen Link: Dein Entwurf steht auf der Startseite unter „Noch nicht online“.`}
+            </p>
+          )}
           <Problem problem={problem} />
           {links?.map((link) => (
             <div className="teilen-link" key={link.id}>

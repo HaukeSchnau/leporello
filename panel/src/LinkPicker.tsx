@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { Api } from "./Api.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
@@ -71,6 +71,8 @@ export function LinkPicker(props: {
   readonly help?: string | undefined
   /** Whether an address is what is most likely wanted, as where the other entries of the list all lead to other websites. */
   readonly toWebsite?: boolean
+  /** What the search has marked, which the window's own button takes. */
+  readonly onMarked?: (href: string | undefined) => void
   /** In a window that asks for nothing else: the search is open with the cursor in it, and the window's own button closes it. */
   readonly autoFocus?: boolean
 }) {
@@ -88,8 +90,11 @@ export function LinkPicker(props: {
     if (next !== value) props.onChange(next)
     props.onSettle?.()
   }
+  const { onMarked } = props
+  const mark = useCallback((option: Option | undefined) => onMarked?.(option?.id), [onMarked])
   const close = () => {
     setSearching(false)
+    onMarked?.(undefined)
     // In a dialog that asks for nothing else, the next key finishes it.
     requestAnimationFrame(() => (props.autoFocus === true ? change.current?.closest("form")?.querySelector<HTMLElement>("[type=submit]") : change.current)?.focus())
   }
@@ -157,6 +162,7 @@ export function LinkPicker(props: {
             pressing(() => setSearching(false))
           }}
           onClose={close}
+          onMarked={mark}
         />
       ) : (
         <div className="img-acts">

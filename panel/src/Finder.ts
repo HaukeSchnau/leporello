@@ -129,7 +129,7 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
   const fileHit = (file: Api.MediaFile): Hit => {
     const kind = Kind.of(file.type)
     const what = { image: "Foto", pdf: "Dokument", audio: "Audio", video: "Film" }[kind]
-    const on = (file.uses ?? []).map((use) => use.title ?? PageTree.url(use.path))
+    const on = (file.uses ?? []).map(PageTree.called)
     return {
       id: file.id,
       group: kind === "pdf" ? "Dokumente" : "Fotos",
@@ -195,7 +195,7 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
         const group = take(1)[0]?.group ?? ""
         const rest = size - SHOWN
         if (rest <= 0 || (opened.query === query && opened.groups.includes(group))) return take(size)
-        return [...take(SHOWN), { id: `rest ${group}`, group, title: rest === 1 ? "1 weiteren zeigen" : `${rest.toLocaleString("de-DE")} weitere zeigen`, href: "", rest: query }]
+        return [...take(SHOWN), { id: `rest ${group}`, group, title: rest === 1 ? "1 weiteren Treffer zeigen" : `${rest.toLocaleString("de-DE")} weitere Treffer zeigen`, href: "", rest: query }]
       })
   }
 }

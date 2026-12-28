@@ -34,6 +34,8 @@ export function VerlaufButton({ editing }: { readonly editing: Editor.Editing })
 }
 
 const nameOf = (entry: Api.VersionEntry) => (entry.at === null ? "Älteste Fassung" : When.said(entry.at))
+/** What the button at an entry says it takes back: that entry, not the Page. */
+const takesBack = (entry: Api.VersionEntry) => (entry.what.length === 1 ? "Diese Änderung zurücknehmen" : "Diese Änderungen zurücknehmen")
 const byOf = (entry: Api.VersionEntry) => (entry.who === null ? "" : People.whose({ ...entry, who: entry.who }))
 
 export function Verlauf({ editing, controller, at }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; /** The entry to start at. */ readonly at: number | null }) {
@@ -77,10 +79,16 @@ export function Verlauf({ editing, controller, at }: { readonly editing: Editor.
   }, [page, at, editing.draft.before, editing.outcome, failed, narrow, registry])
   useEffect(() => heading.current?.focus(), [])
 
-  const close = () => {
+  const close = useCallback(() => {
     registry.set(Versions.shownAtom, false)
     document.getElementById("verlauf-button")?.focus()
-  }
+  }, [registry])
+  useEffect(() => {
+    // An open dialog takes the key for itself.
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && document.querySelector("dialog[open]") === null && close()
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [close])
   const older = () =>
     Attempt.run(
       Api.versions(page, entries?.at(-1)?.seq),
@@ -209,7 +217,7 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
             <div className="vl-acts">
               {entry.undo === "can" && (
                 <button className={entry.undoes === true ? "btn-sec" : "btn-pri"} type="button" aria-haspopup="dialog" onClick={() => setAsking("undo")}>
-                  {entry.undoes === true ? "Doch wieder veröffentlichen" : "Veröffentlichung zurücknehmen"}
+                  {entry.undoes === true ? "Doch wieder veröffentlichen" : takesBack(entry)}
                 </button>
               )}
               {!isNow && version !== null && version.what.length > 0 && (
@@ -278,7 +286,7 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
         version?.kind === "media" && <Datei version={version} />
       )}
       {asking === "undo" && (
-        <Modal title={entry.undoes === true ? "Doch wieder veröffentlichen?" : "Veröffentlichung zurücknehmen?"} onClose={() => setAsking(null)}>
+        <Modal title={entry.undoes === true ? "Doch wieder veröffentlichen?" : `${takesBack(entry)}?`} onClose={() => setAsking(null)}>
           <Lines lines={entry.what} label={entry.undoes === true ? "Was wieder online geht" : "Was zurückgenommen wird"} />
           <p className="rg-p">{entry.undoes === true ? "Das steht dann sofort wieder auf der Website." : "Auf der Website steht dann sofort wieder, was vorher dort stand."} Was danach geändert wurde, bleibt.</p>
           <div className="dlg-b">

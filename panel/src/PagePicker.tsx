@@ -3,7 +3,7 @@ import { useFitsWindow } from "./Menu.tsx"
 import { PageTree } from "./PageTree.ts"
 
 /**
- * Where a Page lies, found by typing a part of the folder's name. The arrow keys go through what fits, Enter takes it, and Escape or leaving keeps what was chosen. With one place to lie,
+ * Where a Page lies, found by typing a part of the folder's name. The arrow keys go through what fits, Enter takes it, leaving takes the only one that fits, and Escape keeps what was chosen. With one place to lie,
  * it only says which.
  */
 export function PagePicker(props: {
@@ -46,7 +46,8 @@ export function PagePicker(props: {
         value={typed ?? chosen?.name ?? ""}
         onFocus={() => open()}
         onClick={() => typed === null && open()}
-        onBlur={() => setTyped(null)}
+        // The one place that fits what was typed is the one meant.
+        onBlur={() => choose(typed !== null && typed.trim() !== "" && found.length === 1 ? found[0] : undefined)}
         onChange={(event) => open(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {

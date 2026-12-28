@@ -2,7 +2,6 @@ import { RegistryContext } from "@effect/atom-react"
 import { useCallback, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
-import { Editor } from "./Editor.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -47,14 +46,7 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
   const [busy, setBusy] = useState(false)
   const failed = useCallback((shown: string | Api.Unauthorized) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown)), [registry])
   const load = useCallback(() => Attempt.run(Api.trash, ({ trash, drafts }) => (setItems(trash), setDrafts(drafts)), failed), [failed])
-  useEffect(() => {
-    void load()
-    // The list says it, and has the way back.
-    if (registry.get(Editor.goneAtom) !== null) {
-      registry.set(Editor.goneAtom, null)
-      registry.set(Editor.noticeAtom, null)
-    }
-  }, [load, registry])
+  useEffect(() => void load(), [load])
 
   const bringBack = async (item: Api.Deleted, how: { readonly way?: Api.Offer["way"]; readonly below?: boolean } = {}) => {
     setBusy(true)
@@ -107,7 +99,7 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
   }
 
   return (
-    <section className="card pk" aria-labelledby="papierkorb-h">
+    <section className="card" aria-labelledby="papierkorb-h">
       <header className="card-h">
         <h1 className="card-t" id="papierkorb-h">
           Papierkorb
