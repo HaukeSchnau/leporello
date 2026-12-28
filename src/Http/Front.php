@@ -36,7 +36,11 @@ final class Front
         header_remove('X-Powered-By');
 
         try {
-            [$status, $body, $headers] = self::answer(SiteFiles::release($webspace, $release));
+            $answer = self::answer(SiteFiles::release($webspace, $release));
+            if ($answer === null) {
+                return;
+            }
+            [$status, $body, $headers] = $answer;
         } catch (\Throwable $e) {
             error_log("Leporello: $e");
             [$status, $body, $headers] = [500, self::statusPage('Internal Server Error'), []];
@@ -63,8 +67,8 @@ final class Front
         echo $body;
     }
 
-    /** @return array{int, string, array<string, string>} status, body and extra headers */
-    private static function answer(SiteFiles $site): array
+    /** @return array{int, string, array<string, string>}|null status, body and extra headers, or null when a file is sent already */
+    private static function answer(SiteFiles $site): ?array
     {
         if (!in_array(self::host(), $site->config()->hosts, true) && !Serve::takes(self::host())) {
             return [421, self::statusPage('Misdirected Request'), []];
@@ -122,7 +126,19 @@ final class Front
             return Preview::land($site, self::server('REQUEST_METHOD'), substr($path, strlen(Preview::PREFIX)));
         }
         if (str_starts_with($path, PanelApi::PREFIX)) {
-            return (new PanelApi($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+            [$api, $request] = [new PanelApi($site), Request::fromGlobals($path, $site->config()->trustedProxies)];
+            $file = $api->file($request);
+            if (is_string($file)) {
+                header('Cache-Control: private, no-store');
+                if (str_ends_with($file, '.pdf')) {
+                    header('Content-Disposition: attachment');
+                }
+                Serve::send($file);
+
+                return null;
+            }
+
+            return $file ?? $api->answer($request);
         }
         if (OAuth::handles($path)) {
             return (new OAuth($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));

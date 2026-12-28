@@ -28,8 +28,31 @@ final readonly class Library
      * @param string $folder the Site's `media/` folder
      * @param array<string, ?MediaFile> $records records as a Change set would leave them, read in place of
      *     those on disk, null for a file it deletes: what a preview or a check before Publish sees
+     * @param bool $forPanel whether bytes that no visitor gets have the address that needs a session: see forPanel()
      */
-    public function __construct(private string $folder, private AtomicFiles $files, private array $records = []) {}
+    public function __construct(private string $folder, private AtomicFiles $files, private array $records = [], private bool $forPanel = false) {}
+
+    /**
+     * The library as the panel shows it: bytes no visitor gets, such as those of a deleted file, have the address
+     * that only someone who is logged in gets an answer at. The web server serves none of them itself.
+     */
+    public function forPanel(): self
+    {
+        return new self($this->folder, $this->files, $this->records, true);
+    }
+
+    /** The bytes of a file by the name they were stored under, a version or one of its widths, or null when there are none. */
+    public function stored(string $id, string $name): ?string
+    {
+        $path = "$this->folder/$id/$name";
+
+        return Ids::isMedia($id) && preg_match(self::BYTES, $name) === 1 && !str_ends_with($name, '.txt') && is_file($path) ? $path : null;
+    }
+
+    private function address(string $id, string $name): string
+    {
+        return $this->forPanel && !is_file($this->record($id)) ? "/panel/api/media/$id/file?name=$name" : "/media/$id/$name";
+    }
 
     public static function of(SiteFiles $site): self
     {
@@ -44,7 +67,7 @@ final readonly class Library
      */
     public function with(array $records): self
     {
-        return new self($this->folder, $this->files, $records + $this->records);
+        return new self($this->folder, $this->files, $records + $this->records, $this->forPanel);
     }
 
     public function get(string $id): ?MediaFile
@@ -81,7 +104,7 @@ final readonly class Library
     {
         $file = $this->get($id)?->file();
 
-        return $file === null ? null : "/media/$id/{$file['name']}";
+        return $file === null ? null : $this->address($id, $file['name']);
     }
 
     /**
@@ -98,7 +121,7 @@ final readonly class Library
         $sources = $this->sources($id, $version);
         $alt = $file->fieldIn('alt', $lang);
 
-        return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
+        return new Picture($this->address($id, $version['name']), $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
     }
 
     /** The narrowest width that is sharp as the panel's thumbnail, also on a screen with two pixels to one. */
@@ -113,7 +136,7 @@ final readonly class Library
      */
     public function urls(string $id, array $version): array
     {
-        $url = "/media/$id/{$version['name']}";
+        $url = $this->address($id, $version['name']);
         if (!isset($version['width'])) {
             return ['url' => $url, 'thumbnail' => $url];
         }
@@ -139,7 +162,7 @@ final readonly class Library
             foreach (ImagePipeline::widths(max(1, $version['width'] ?? 1)) as $width) {
                 $name = ImagePipeline::derivedName($version['name'], $width, $extension);
                 if (is_file("$this->folder/$id/$name")) {
-                    $sources[$extension][] = ["/media/$id/$name", $width];
+                    $sources[$extension][] = [$this->address($id, $name), $width];
                 }
             }
         }

@@ -79,7 +79,7 @@ final readonly class HistoryApi
         $this->schema = $site->schema();
         $this->log = new ChangeLog("$site->content/.changes/log", $files);
         $this->pages = new Pages($site->content, $files);
-        $this->library = Library::of($site);
+        $this->library = Library::of($site)->forPanel();
         $this->words = new ChangeWords($this->schema);
         $this->people = People::of($site);
         $this->publish = Publish::of($site, $this->schema);

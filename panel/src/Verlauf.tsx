@@ -30,15 +30,15 @@ export function VerlaufButton({ editing }: { readonly editing: Editor.Editing })
   )
 }
 
-const nameOf = (entry: Api.HistoryEntry) => (entry.at === null ? "Ältester Stand" : When.said(entry.at))
+const nameOf = (entry: Api.VersionEntry) => (entry.at === null ? "Ältester Stand" : When.said(entry.at))
 
 export function Verlauf({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   const registry = useContext(RegistryContext)
   const narrow = useNarrow()
-  const [entries, setEntries] = useState<ReadonlyArray<Api.HistoryEntry> | null>(null)
+  const [entries, setEntries] = useState<ReadonlyArray<Api.VersionEntry> | null>(null)
   const [more, setMore] = useState(false)
   const [newest, setNewest] = useState<number | null>(null)
-  const [picked, setPicked] = useState<Api.HistoryEntry | null>(null)
+  const [picked, setPicked] = useState<Api.VersionEntry | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const { page } = editing
@@ -126,7 +126,7 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
 }
 
 /** One version: what it says about itself, the way to bring it back, and the page or file as it was. */
-function Fassung(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly entry: Api.HistoryEntry; readonly newest: number; readonly onBack?: () => void }) {
+function Fassung(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly entry: Api.VersionEntry; readonly newest: number; readonly onBack?: () => void }) {
   const { editing, controller, entry, newest } = props
   const registry = useContext(RegistryContext)
   const library = useAtomValue(Library.libraryAtom)

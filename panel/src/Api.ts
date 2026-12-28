@@ -969,11 +969,11 @@ export const revokeAssistantToken = (options: { readonly csrf: string; readonly 
 
 const Who = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })
 
-const HistoryEntry = Schema.Struct({ seq: Schema.Number, who: Schema.NullOr(Who), at: Schema.NullOr(Schema.String), what: Schema.String })
+const VersionEntry = Schema.Struct({ seq: Schema.Number, who: Schema.NullOr(Who), at: Schema.NullOr(Schema.String), what: Schema.String })
 /** A version of a record: who made it, when, and what they changed. The oldest may have nobody and no time, when the record was there before its history. */
-export interface HistoryEntry extends Schema.Schema.Type<typeof HistoryEntry> {}
+export interface VersionEntry extends Schema.Schema.Type<typeof VersionEntry> {}
 
-const Versions = Schema.Struct({ versions: Schema.Array(HistoryEntry), more: Schema.Boolean, newest: Schema.NullOr(Schema.Number) })
+const Versions = Schema.Struct({ versions: Schema.Array(VersionEntry), more: Schema.Boolean, newest: Schema.NullOr(Schema.Number) })
 
 /** The versions of a Page or file, the newest first, 30 at a time: those before the entry `before`. */
 export const versions = (record: string, before?: number) => send("GET", `${at(record)}/history${before === undefined ? "" : `?before=${before}`}`).pipe(Effect.flatMap(decode(Versions)))

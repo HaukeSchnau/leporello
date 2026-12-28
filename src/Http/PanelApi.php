@@ -128,6 +128,26 @@ final readonly class PanelApi
         return [$status, $body, $headers + $this->cors($request)];
     }
 
+    /**
+     * The file that `GET media/<id>/file?name=<stored name>` asks for, which no visitor gets: a deleted one while its
+     * bytes are kept. It is for whoever is logged in. Every other request is answer()'s.
+     *
+     * @return string|array{int, string, array<string, string>}|null its path, the answer that refuses it, or null for another request
+     */
+    public function file(Request $request): string|array|null
+    {
+        if (preg_match('~\A' . self::PREFIX . 'media/([^/]+)/file\z~', $request->path, $match) !== 1 || !in_array($request->method, ['GET', 'HEAD'], true)) {
+            return null;
+        }
+        $refused = $this->withSession($request, write: false, then: static fn (): array => [200, '', []]);
+        if ($refused[0] !== 200) {
+            return $refused;
+        }
+        parse_str($request->query, $query);
+
+        return Library::of($this->site)->stored($match[1], is_string($query['name'] ?? null) ? $query['name'] : '') ?? self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
+    }
+
     /** @return array{int, string, array<string, string>} */
     private function route(Request $request, string $route): array
     {

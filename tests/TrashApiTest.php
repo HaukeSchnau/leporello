@@ -65,7 +65,7 @@ final class TrashApiTest extends TestCase
         self::assertSame(['image', 'sommerfest'], [$this->trash()[0]['kind'], $this->trash()[0]['title']]);
         $thumbnail = $this->trash()[0]['thumbnail'];
         self::assertIsString($thumbnail);
-        self::assertStringStartsWith("/media/$photo/", $thumbnail);
+        self::assertStringStartsWith("/panel/api/media/$photo/file?name=", $thumbnail, 'No visitor gets it, so it has the address that needs a session.');
         self::assertSame('live', $this->bringBack($photo)['body']['result']);
         self::assertFileExists("$this->site/media/$photo/media.json");
 
@@ -179,6 +179,7 @@ final class TrashApiTest extends TestCase
         return $photo;
     }
 
+    /** @param int<1, max> $width */
     private function import(string $name, int $width = 40): string
     {
         file_put_contents("$this->site/$name.jpg", self::photo($width, 30));
