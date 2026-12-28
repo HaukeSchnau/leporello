@@ -40,7 +40,8 @@ final class SiteConfigTest extends TestCase
         ];
         yield 'a trusted proxy that is no IP address' => [['trustedProxies' => ['proxy.example.org']], [['path' => 'trustedProxies', 'message' => 'proxy.example.org is not an IP address']]];
         yield 'a mail limit of zero' => [['limits' => ['mailsPerHour' => 0]], [['path' => 'limits/mailsPerHour', 'message' => 'must be a whole number of at least 1']]];
-        yield 'a misspelt key' => [['zeitzone' => 'Europe/Berlin'], [['path' => 'zeitzone', 'message' => 'is not a setting; the settings are hosts, zone, smtp, trustedProxies and limits']]];
+        yield 'a misspelt key' => [['zeitzone' => 'Europe/Berlin'], [['path' => 'zeitzone', 'message' => 'is not a setting; the settings are hosts, zone, smtp, trustedProxies, limits and indexNow']]];
+        yield 'an IndexNow key with a slash' => [['indexNow' => 'a1b2/c3d4'], [['path' => 'indexNow', 'message' => 'must be a key of 8 to 128 letters, digits and hyphens']]];
     }
 
     /**
