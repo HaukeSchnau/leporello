@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\PageOffline;
 use Leporello\Changes\PageOrder;
 use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
@@ -215,7 +216,7 @@ final readonly class PanelApi
         }
         if ($media !== null) {
             // A file has its editing set and its versions, but no preview of its own and no preview links.
-            if (preg_match('~\Ahistory(?:/\d+)?\z~', implode('/', array_slice($parts, 2))) !== 1 && !in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file', 'version'], true)) {
+            if (preg_match('~\Ahistory(?:/\d+)?\z~', implode('/', array_slice($parts, 2))) !== 1 && !in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'change-set/discard', 'change-set/restore', 'revert', 'revert/cancel', 'file', 'version'], true)) {
                 return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
             }
             $shape[0] = 'pages';
@@ -333,6 +334,9 @@ final readonly class PanelApi
             ['PUT', 'scheduled/{set}'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->move($request, $account, (string) $scheduled)),
             ['POST', 'scheduled/{set}/draft'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->takeBack($account, (string) $scheduled)),
             ['POST', 'pages/{page}/change-set/resolve'] => $write(fn (Account $account): array => $this->resolve($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/discard'] => $write(fn (Account $account): array => $this->discard($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/restore'] => $write(fn (Account $account): array => $this->restore($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/offline'] => $write(fn (Account $account): array => $this->takeOffline($account, (string) $page)),
             ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
             ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map(static fn (AccountEntry $entry): array => $entry->toJson(), Accounts::of($this->site)->list())]))),
@@ -960,7 +964,10 @@ final readonly class PanelApi
         ];
         $path = $pages->pathOf($id);
         if ($path !== null) {
-            return self::json(200, ['path' => $path, 'page' => Json::decode($pages->get($id)->toJson())] + $editing);
+            $page = $pages->get($id);
+            $cameFrom = $page->status === 'draft' ? ['cameFrom' => $this->offline()->cameFrom($id)] : [];
+
+            return self::json(200, ['path' => $path, 'page' => Json::decode($page->toJson())] + $editing + $cameFrom);
         }
         $created = $sets->created(self::author($account))[$id] ?? null;
         if ($created === null) {
@@ -1542,7 +1549,83 @@ final readonly class PanelApi
     {
         $sets = $this->editingSets();
 
-        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))] + $this->translations($sets, $account, $page));
+        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))] + $this->translations($sets, $account, $page) + $this->liveStatus($page));
+    }
+
+    /** @return array{status?: string} who sees the Page now; nothing for a media file or a Page that isn't live */
+    private function liveStatus(string $page): array
+    {
+        $pages = $this->livePages();
+
+        return Ids::isMedia($page) || $pages->pathOf($page) === null ? [] : ['status' => $pages->get($page)->status];
+    }
+
+    private function offline(): PageOffline
+    {
+        return new PageOffline($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema()));
+    }
+
+    /**
+     * Takes a Page off the Website at once.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function takeOffline(Account $account, string $page): array
+    {
+        $answer = $this->offline()(self::author($account), $page);
+
+        return match ($answer['result']) {
+            'unknown' => self::json(404, ['error' => 'Diese Seite gibt es nicht.']),
+            'unchanged' => self::json(200, $answer),
+            default => self::published($answer),
+        };
+    }
+
+    /**
+     * Discards the person's draft as they saw it. The answer names it, for `restore`.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function discard(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $seen = self::seen($input);
+        if ($seen === null) {
+            return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade das Panel neu.']);
+        }
+        $sets = $this->editingSets();
+        $answer = $sets->discard(self::author($account), $page, $seen[0], $seen[1]);
+
+        return $answer['result'] === 'discarded'
+            ? self::json(200, $answer)
+            : self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $answer['changeSet'])]);
+    }
+
+    /**
+     * Brings back a draft the person discarded.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function restore(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $id = $input->id ?? null;
+        if (!is_string($id) || !Ids::isChangeSet($id)) {
+            return self::json(400, ['error' => 'Das Zurückholen braucht die ID eines Entwurfs.']);
+        }
+        $answer = $this->editingSets()->restore(self::author($account), $page, $id);
+
+        return match ($answer['result']) {
+            'restored' => self::json(200, $answer),
+            'unknown' => self::json(404, ['error' => 'Diesen Entwurf gibt es nicht mehr.', 'code' => 'unknown']),
+            'draftExists' => self::json(409, ['error' => 'Hier gibt es schon wieder einen Entwurf. Veröffentliche oder verwirf ihn zuerst.', 'code' => 'draftExists']),
+        };
     }
 
     /**
@@ -1576,7 +1659,7 @@ final readonly class PanelApi
         $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
 
         return match ($saved['result']) {
-            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page)),
+            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page) + $this->liveStatus($page)),
             // The tab reloads from what the other tab saved.
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             'invalid' => self::invalid($saved['problems']),
@@ -1686,7 +1769,7 @@ final readonly class PanelApi
         $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
 
         return match ($resolved['result']) {
-            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page)),
+            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page)),
             'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale'] + $changeSet),
         };

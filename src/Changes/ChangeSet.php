@@ -493,6 +493,20 @@ final readonly class ChangeSet
         return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, pending: $pending);
     }
 
+    /** This editing set discarded by its author. It stays in `pending/` like one no one saved, so that they can have it back. */
+    public function droppedByAuthor(string $now): self
+    {
+        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $this->author, 'rejectedAt' => $now];
+
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, pending: $pending);
+    }
+
+    /** Whether this is a draft on $record that $author discarded themselves. */
+    public function isDroppedBy(string $author, string $record): bool
+    {
+        return $this->status === 'rejected' && $this->author === $author && $this->rejectedBy() === $author && $this->edits($record);
+    }
+
     /**
      * $resolutions applied to the changes of this set whose live value moved since their `before`:
      * keeping theirs drops the change, keeping mine takes the live value as its new `before`. A change
