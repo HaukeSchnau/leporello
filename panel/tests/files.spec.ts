@@ -103,7 +103,7 @@ for (const width of [1440, 390]) {
     test("a new version stands beside the one online until one press puts it online on every Page, whenever the tab closes", async ({ page, site }) => {
       await withDownloads(site)
       await writePage(site, "downloads", "pg_01JFQ9D0WN10ADS00000000000", "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
-      await writePage(site, "verein", "pg_01JFQ9VERE1N00000000000000", "downloads", { title: "Förderverein", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await writePage(site, "verein", "pg_01JFQ9VERE1N00000000000000", "downloads", { title: "Förderverein", eintraege: [item(1, { datei: PREISLISTE, name: "Was der Beitrag kostet" })] })
       await logIn(page, site)
       await toLibrary(page, "Dokumente")
       const row = library(page, "Dokumente").getByRole("listitem").filter({ hasText: "Preisliste" })
@@ -119,6 +119,9 @@ for (const width of [1440, 390]) {
       await expect(next.locator("[data-shown] canvas")).toBeVisible()
       await expect(file.getByRole("figure", { name: "Jetzt online" }).locator("[data-shown] canvas")).toBeVisible()
       await expect(file.getByRole("list", { name: "Steht auf" }).getByRole("link")).toHaveText(["Downloads", "Förderverein"])
+      // A name leads to where visitors see the document, and what stands beside it there leads to where one changes that.
+      await expect(file.getByRole("link", { name: "Förderverein" })).toHaveAttribute("href", "/verein/")
+      await expect(file.getByRole("listitem").filter({ hasText: "Förderverein" })).toContainText("Dort steht: „Was der Beitrag kostet“")
       await expect(status(page)).toContainText("Online ist noch die bisherige Fassung")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
       await shot(page, "neue-fassung", width)

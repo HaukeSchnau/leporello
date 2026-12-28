@@ -5,6 +5,7 @@ import { Accounts } from "./Accounts.tsx"
 import { Aenderungen } from "./Aenderungen.tsx"
 import { Anfragen } from "./Anfragen.tsx"
 import { Api } from "./Api.ts"
+import { Areas } from "./Areas.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
 import { Bereich } from "./Bereich.tsx"
@@ -12,7 +13,7 @@ import { Brand, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Drafts } from "./Drafts.ts"
-import { Dockable, useDock, useNarrow } from "./Dock.tsx"
+import { useNarrow } from "./Dock.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
@@ -26,10 +27,12 @@ import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
+import { Narrowed } from "./Narrowed.ts"
 import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
 import { Panel } from "./Panel.ts"
 import { Papierkorb } from "./Papierkorb.tsx"
+import { Leftovers } from "./Leftovers.tsx"
 import { Library } from "./Library.ts"
 import { MediaWorkspace } from "./Datei.tsx"
 import { Mediathek } from "./Mediathek.tsx"
@@ -136,6 +139,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
   const siteName = useSiteName(pages)
   usePlaces(route)
+  Narrowed.useNarrowed(route)
   const controller = useMemo(
     () =>
       Editor.make({
@@ -221,7 +225,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const screen = ((): ReactNode => {
     switch (route.kind) {
       case "area":
-        return area === undefined ? start : <Bereich key={area.name} area={area} pages={pages} drafts={drafts} today={today} />
+        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} />
       case "pages":
         return <Seiten pages={pages} areas={nav.areas} csrf={session.csrf} account={session.account.id} />
       case "library":
@@ -297,6 +301,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
                 <span className="problem-mk" aria-hidden="true">!</span> {open.message}
               </p>
             )}
+            {open.kind === "editing" && open.media === null && <Leftovers key={`left ${open.page}`} page={open.page} pages={pages} site={site} controller={controller} />}
             {open.kind === "editing" && <Beside controller={controller} />}
             {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
             {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
@@ -305,7 +310,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={session.csrf} />}
             {open.kind === "editing" && entwurf !== null && <Entwurf key={entwurf.id} draft={entwurf} controller={controller} onClose={() => registry.set(Drafts.shownAtom, null)} />}
             {open.kind === "editing" && entwurf === null && verlauf && <Verlauf key={open.page} editing={open} controller={controller} at={seq} />}
-            {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} controller={controller} />}
+            {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} pages={pages} controller={controller} />}
             {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
             {(isComing || (open.kind === "editing" && open.media === null)) && entwurf === null && !verlauf && (
               <Workspace
@@ -332,8 +337,8 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
 
 /**
  * The open Page's three Surfaces: the outline rail pinned on the left, the page preview in the middle
- * and the fields card docked on the right, or in the flow under its Section. On a narrow screen the
- * card is always in the flow, and the rail is the minimap.
+ * and the fields card on the right. On a narrow screen the card opens in the flow, under its Section, and the
+ * rail is the minimap.
  */
 function Workspace(props: {
   readonly page: string
@@ -353,14 +358,11 @@ function Workspace(props: {
   const { editing } = props
   const fields = editing?.fields ?? Dump.fieldsOf(props.dump, props.summary?.template ?? "") ?? []
   const hasSections = fields.some((field) => field.type === "sections")
-  const dock = useDock()
   const [shown, setShown] = useState<Document | null>(null)
-  const docked = !narrow && (dock.docked || !hasSections)
-  const formular = editing === null ? <ComingCard title={props.title} /> : <Formular editing={editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
-  const card = narrow || !hasSections || editing === null ? formular : <Dockable dock={dock}>{formular}</Dockable>
-  const anchored = !docked && selected !== null
+  const card = editing === null ? <ComingCard title={props.title} /> : <Formular editing={editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
+  const anchored = narrow && selected !== null
   return (
-    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} data-view={view} inert={reopening}>
+    <div className="ws" data-outline={hasSections ? "" : undefined} data-view={view} inert={reopening}>
       {editing !== null && <LanguageSwitch editing={editing} />}
       {editing !== null && hasSections && !narrow && <Abschnitte editing={editing} controller={props.controller} />}
       {editing !== null && hasSections && narrow && <Minimap editing={editing} controller={props.controller} page={shown} />}
@@ -369,12 +371,21 @@ function Workspace(props: {
         page={props.page}
         pages={props.pages}
         controller={props.controller}
-        docked={docked}
+        docked={!narrow}
         anchored={anchored ? card : undefined}
         onShown={setShown}
         header={
           <>
             <WebsiteLink page={props.summary} />
+            {Areas.all(props.dump)
+              .filter((area) => props.page === Areas.above(area, props.dump, props.pages)?.id)
+              .map((area) => (
+                <p className="web" key={area.name}>
+                  <a className="btn-sm web-a" href={Areas.href(area)}>
+                    Zur Liste „{area.label}“
+                  </a>
+                </p>
+              ))}
             <Teilen page={props.page} csrf={props.csrf} />
           </>
         }

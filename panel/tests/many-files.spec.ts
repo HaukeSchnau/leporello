@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, openPage, PASSWORD, type Site, test, toLibrary } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, removeEntry, type Site, test, toLibrary } from "./site.ts"
 
 // Many files: several chosen at once, in the library and in a list, how far each is, what becomes of a
 // refused, a known and a broken-off one, and a library of a thousand. With LEPORELLO_SHOTS set to a
@@ -292,7 +292,7 @@ for (const width of [1440, 390]) {
       await refused
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(status(page)).toContainText("fehlt noch")
-      await gallery.getByRole("button", { name: "Eintrag 1 entfernen" }).click()
+      await removeEntry(gallery, "Eintrag 1")
 
       await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 1200, 800)])
 
@@ -463,7 +463,7 @@ for (const width of [1440, 390]) {
       const before = calls()
       const search = library(page).getByRole("searchbox", { name: "Suchen: Titel, Beschreibung oder Seite" })
       await search.pressSequentially("foto 77")
-      await expect(library(page).getByRole("status")).toHaveText("19 gefunden")
+      await expect(library(page).getByRole("status")).toHaveText(/^19 von [\d.]+$/)
       await search.fill("backstube")
       await expect(files(page)).toHaveText([/Ein Laib Brot/])
       await search.fill("nirgends")

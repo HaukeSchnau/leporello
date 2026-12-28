@@ -26,7 +26,6 @@ final class Template
     /** @var array{label: string, new: string, icon: string}|null */
     private ?array $area = null;
     private bool $searched = true;
-    private bool $unlistedSearched = false;
     /** @var list<string> */
     private array $folders = [];
     private bool $once = false;
@@ -66,14 +65,10 @@ final class Template
         return $this;
     }
 
-    /**
-     * Whether the search index holds its Pages, such as not for a listing with no text of its own. It holds
-     * the listed ones. With $unlisted it holds those that are public but in no menu too.
-     */
-    public function search(bool $searched = true, bool $unlisted = false): self
+    /** Whether the search index holds its Pages, such as not for a listing with no text of its own. It never holds an unlisted one. */
+    public function search(bool $searched = true): self
     {
         $this->searched = $searched;
-        $this->unlistedSearched = $unlisted;
 
         return $this;
     }
@@ -137,12 +132,6 @@ final class Template
         $this->newestFirst = $field;
 
         return $this;
-    }
-
-    /** Whether the search finds its unlisted Pages. */
-    public function searchesUnlisted(): bool
-    {
-        return $this->searched && $this->unlistedSearched;
     }
 
     /** The Tone its Pages have, which a Section without Tones of its own takes. The Site's first Tone when it names none. */
@@ -349,13 +338,13 @@ final class Template
         return $problems;
     }
 
-    /** @return array{label: string, description?: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, description?: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false, under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
             + ($this->description === null ? [] : ['description' => $this->description])
             + ($this->area === null ? [] : ['area' => $this->area + ($this->looksAhead() ? ['looksAhead' => true] : [])])
-            + ($this->searched ? ($this->unlistedSearched ? ['search' => 'unlisted'] : []) : ['search' => false])
+            + ($this->searched ? [] : ['search' => false])
             + ($this->folders === [] ? [] : ['under' => $this->folders])
             + ($this->once ? ['once' => true] : [])
             + ($this->newestFirst === null ? [] : ['newestFirst' => $this->newestFirst])

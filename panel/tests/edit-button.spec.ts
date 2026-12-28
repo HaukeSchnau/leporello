@@ -86,5 +86,29 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("button", { name: "Anmelden" })).toBeVisible()
       expect(await names()).not.toContain("leporello_edit")
     })
+
+    test("it opens the Page at the passage the person was looking at", async ({ page, site }) => {
+      const file = "content/backstube/page.json"
+      const content = JSON.parse(await site.read(file))
+      const text = content.fields.inhalt.find((section: { readonly type: string }) => section.type === "text")
+      text.fields.text.content = Array.from({ length: 60 }, (_, at) => ({ type: "paragraph", content: [{ type: "text", text: at % 2 === 0 ? "Wir backen jeden Tag." : `Absatz ${at} von sechzig.` }] }))
+      await site.write(file, JSON.stringify(content))
+      await logIn(page, site)
+      await page.goto(`${site.url}/backstube/`)
+      const passage = page.getByText("Absatz 41 von sechzig.")
+      await passage.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300))
+      await button(page).click()
+
+      const there = page.frameLocator('iframe[title="Vorschau der Seite"]')
+      await expect(there.getByText("Absatz 41 von sechzig.")).toBeInViewport()
+      await expect(there.getByRole("heading", { level: 1 })).not.toBeInViewport()
+      if (width > 900) await expect(page.getByRole("navigation", { name: "Abschnitte" }).locator("[aria-current]")).toContainText("Wir backen jeden Tag.")
+
+      // From the top of the Page it opens at its top.
+      await page.goto(`${site.url}/backstube/`)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await button(page).click()
+      await expect(page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: "Titel (Pflichtfeld)" })).toBeInViewport()
+    })
   })
 }

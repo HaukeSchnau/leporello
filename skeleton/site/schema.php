@@ -28,6 +28,6 @@ return Site::make()
     ->templates(
         Template::make('seite', 'Seite')->fields(
             Text::make('title', 'Titel')->required()->maxLength(70),
-            Sections::make('inhalt', 'Inhalt')->allow('text'),
+            Sections::make('inhalt', 'Inhalt')->allow('text')->startsWith('text'),
         ),
     );

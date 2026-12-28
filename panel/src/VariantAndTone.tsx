@@ -56,6 +56,8 @@ function Choice(props: {
   // The server refuses a choice the panel offers only when the Schema changed since the panel loaded it.
   const refused = useAtomValue(Editor.problemAtom(props.path)) !== undefined
   const invalid = refused || !props.options.some((option) => option.name === value)
+  // One is no choice.
+  if (!invalid && props.options.length === 1) return null
   return (
     <fieldset className="vt" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={`${id}-about`} aria-invalid={invalid}>
       <legend className="fld-l" id={`${id}-l`}>

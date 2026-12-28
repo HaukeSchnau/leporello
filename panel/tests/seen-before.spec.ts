@@ -164,6 +164,7 @@ for (const width of [1440, 390]) {
       await decide(page)
 
       await expect(status(page)).toHaveText("Online")
+      await page.getByRole("tab", { name: "Termin", exact: true }).click()
       await expect(page.getByRole("textbox", { name: "Raum", exact: true })).toHaveValue("Keller")
       expect((await kurs(site)).fields).toMatchObject({ title: "Brotbackkurs", raum: "Keller" })
     })

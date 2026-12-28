@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, removeEntry, type Site, test } from "./site.ts"
 
 // Translating the starter Site in the panel: the language switch turns the card, the rail and the
 // preview to English, every English Field says whether it is current, stale or missing, and each Page
@@ -179,14 +179,14 @@ test("removing a list item takes its Translations along in the same Change set, 
   expect(path).toMatch(/^inhalt\/se_\w+\/zeiten\/it_\w+\/tage$/)
 
   await language(page, "Deutsch").click()
-  await card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }).getByRole("button", { name: "Zeit 1 entfernen" }).click()
+  await removeEntry(card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }), "Zeit 1")
   await expect(status(page)).toContainText("2 Änderungen")
   await page.getByRole("button", { name: "Schritt zurück" }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
   await language(page, "Englisch").click()
   await expect(days).toHaveValue("Mon–Fri")
   await language(page, "Deutsch").click()
-  await card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }).getByRole("button", { name: "Zeit 1 entfernen" }).click()
+  await removeEntry(card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }), "Zeit 1")
   await publish(page)
 
   const log = "content/.changes/log/0000"

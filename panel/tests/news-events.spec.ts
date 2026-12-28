@@ -24,7 +24,8 @@ const create = async (page: Page, button: string, title: string) => {
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(1)
   await page.getByRole("button", { name: "Weiter" }).click()
   const formular = page.getByRole("region", { name: "Formular" })
-  await expect(formular.getByRole("heading", { name: title })).toBeVisible()
+  await expect(page).toHaveURL(/#\/seiten\/pg_/)
+  await expect(formular).toBeVisible()
   return formular
 }
 
@@ -79,6 +80,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
 
       const formular = await create(page, "Neuigkeit schreiben", "Der Ofen ist repariert")
+      await formular.getByRole("tab", { name: "Neuigkeit" }).click()
       await formular.getByLabel("Datum (Pflichtfeld)").fill(today.value)
       await shoot(page, `neuigkeit-panel-${width}`)
       await publish(page)

@@ -32,6 +32,8 @@ const common = {
   setting: Schema.optionalKey(Schema.Boolean),
   /** Whether its value differs per language, so it holds Translations. */
   translatable: Schema.optionalKey(Schema.Boolean),
+  /** What a new Page starts with. */
+  default: Schema.optionalKey(Schema.Unknown),
 }
 
 const TextField = Schema.Struct({
@@ -126,6 +128,7 @@ export interface ListField {
   readonly type: "list"
   /** What one entry is, such as "Person". */
   readonly entry?: string
+  readonly default?: unknown
   readonly fields: ReadonlyArray<Field>
 }
 
@@ -140,6 +143,9 @@ export interface SectionsField {
   readonly setting?: boolean
   readonly type: "sections"
   readonly allow: ReadonlyArray<string>
+  /** The type of the Section a new Page starts with. */
+  readonly startsWith?: string
+  readonly default?: unknown
 }
 
 /** A Field the panel shows but does not edit, such as an image, which it picks instead. */
@@ -163,6 +169,7 @@ export interface OtherField {
   readonly translatable?: boolean
   /** Why the panel cannot edit a Field of a custom type the Site declares. */
   readonly refused?: string
+  readonly default?: unknown
 }
 
 /**
@@ -178,6 +185,7 @@ export interface CustomField {
   readonly group?: string
   readonly setting?: boolean
   readonly translatable?: boolean
+  readonly default?: unknown
   readonly type: "custom"
   /** The custom type's name. */
   readonly of: string
@@ -203,6 +211,7 @@ const otherCommon = {
   crops: Schema.optionalKey(Schema.Array(Schema.String)),
   types: Schema.optionalKey(Schema.Array(Schema.Literals(Kind.ALL))),
   translatable: Schema.optionalKey(Schema.Boolean),
+  default: Schema.optionalKey(Schema.Unknown),
 }
 
 const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(
@@ -226,7 +235,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   ColourField,
   RichTextField,
   Schema.Struct({ ...common, type: Schema.Literal("list"), entry: Schema.optionalKey(Schema.String), fields: Schema.Array(Schema.suspend(() => Field)) }),
-  Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
+  Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String), startsWith: Schema.optionalKey(Schema.String) }),
   OtherField,
 ])
 
@@ -258,7 +267,7 @@ const Template = Schema.Struct({
   /** Whether a Site has one Page of it at most. */
   once: Schema.optionalKey(Schema.Boolean),
   /** Which of its Pages the Site's search finds: none, or the unlisted ones too. Without it, the listed ones. */
-  search: Schema.optionalKey(Schema.Literals([false, "unlisted"])),
+  search: Schema.optionalKey(Schema.Literal(false)),
   /** The toggle by which the Site's layout puts a Page in the menu, or with `hides` leaves it out. */
   menuField: Schema.optionalKey(Schema.Struct({ field: Schema.String, hides: Schema.optionalKey(Schema.Boolean) })),
   fields: Schema.Array(Field),

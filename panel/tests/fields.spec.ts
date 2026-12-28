@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { chooseTarget, ABLAUF, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { ABLAUF, chooseTarget, EMAIL, expect, KURS, openPage, PASSWORD, removeEntry, type Site, test } from "./site.ts"
 
 // Every core Field type in the Formular, and the operations on a list's items.
 
@@ -131,11 +131,11 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Space")
       await expect.poll(() => values(schritte)).toEqual(["Backen", "Sauerteig ansetzen", "Brote formen"])
 
-      await ablauf.getByRole("button", { name: "Eintrag 2 entfernen" }).click()
+      await removeEntry(ablauf, "Eintrag 2")
       await expect.poll(() => values(schritte)).toEqual(["Backen", "Brote formen"])
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect.poll(() => values(schritte)).toEqual(["Backen", "Sauerteig ansetzen", "Brote formen"])
-      await ablauf.getByRole("button", { name: "Eintrag 3 entfernen" }).click()
+      await removeEntry(ablauf, "Eintrag 3")
       await expect.poll(() => values(schritte)).toEqual(["Backen", "Sauerteig ansetzen"])
 
       await publish(page)
@@ -216,8 +216,8 @@ for (const width of [1440, 390]) {
       const formular = await openKurs(page, site)
       await formular.getByRole("combobox", { name: "Kategorie" }).selectOption({ label: "Keine Auswahl" })
       const ablauf = formular.getByRole("group", { name: "Ablauf" })
-      await ablauf.getByRole("button", { name: "Eintrag 2 entfernen" }).click()
-      await ablauf.getByRole("button", { name: "Eintrag 1 entfernen" }).click()
+      await removeEntry(ablauf, "Eintrag 2")
+      await removeEntry(ablauf, "Eintrag 1")
       await saved(page)
       expect(await changes(page)).toEqual([
         { field: "kategorie", before: "kurs", after: null },

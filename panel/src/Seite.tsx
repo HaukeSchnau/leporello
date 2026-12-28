@@ -5,6 +5,7 @@ import * as Result from "effect/Result"
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Api } from "./Api.ts"
+import { Arrival } from "./Arrival.ts"
 import { covered, slotAtom } from "./Bar.tsx"
 import { Canvas } from "./Canvas.ts"
 import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
@@ -27,6 +28,7 @@ import { type Whose, WhoseNote } from "./Whose.tsx"
 // click selects the Section and the Field it hits, for the outline rail and the fields card too, and
 // a text is edited right there. Canvas.ts reaches into the frame, CanvasEditor.tsx edits in it.
 
+const NOWHERE: ReadonlyArray<string> = []
 const NO_EMBEDS: ReadonlyMap<string, ReadonlyArray<Node>> = new Map()
 
 /** Where a focus or a press keeps the text on the page open: the canvas itself, its toolbar and dialogs, and the bar with "Schritt zurück". */
@@ -38,6 +40,11 @@ const bringIntoView = (element: Element) => {
   if (top >= covered() && top <= window.innerHeight * 0.75) return
   window.scrollBy({ top: top - window.innerHeight * 0.55, behavior: "instant" })
 }
+
+/** The Fields whose value the page shows and only an input of the form can change: a click on one leads into it. */
+const IN_FORM: ReadonlySet<string> = new Set(["date", "time", "number", "select", "toggle", "colour", "custom"])
+/** Those a template mostly prints in words of its own, such as "Do 28 Jan", so its words stand for the value. */
+const REWORDED: ReadonlySet<string> = new Set(["date", "time", "number"])
 
 /** What a link to a place on the same page leads to. */
 const placeOf = (page: Document, link: Element): Element | null => {
@@ -70,6 +77,7 @@ export function Seite(props: {
   const selected = useAtomValue(Editor.selectedAtom)
   const field = useAtomValue(Editor.selectedFieldAtom)
   const lang = useAtomValue(Editor.languageAtom)
+  const record = useAtomValue(Editor.recordAtom)
   const frame = useRef<HTMLIFrameElement>(null)
   const card = useRef<HTMLDivElement>(null)
   // The frame's document once it is parsed. A click must select before images finish loading.
@@ -77,6 +85,8 @@ export function Seite(props: {
   // Whether the frame has the height of a page. Until then the column keeps the room it has while loading.
   const [fitted, setFitted] = useState(false)
   const [anchor, setAnchor] = useState<number | null>(null)
+  // Whether the card lies below the page, since its Section is not on it.
+  const [isBelow, setIsBelow] = useState(false)
   const [session, setSession] = useState<Session | null>(null)
   // The render the canvas took over last, with the Embeds it shows in the edited text. Marks and measures are set again after each.
   const [render, setRender] = useState({ embeds: NO_EMBEDS })
@@ -105,11 +115,15 @@ export function Seite(props: {
       if (parsed !== null && parsed !== undefined && parsed.readyState !== "loading" && parsed.URL.endsWith(src) && parsed.head !== null) {
         Canvas.dress(parsed)
         Shown.note(registry, page, parsed, registry.get(Editor.savesAtom))
+        registry.set(Editor.renderedAtom, registry.get(Editor.savesAtom))
         setDocument(parsed)
       } else next = requestAnimationFrame(look)
     }
     look()
-    return () => cancelAnimationFrame(next)
+    return () => {
+      cancelAnimationFrame(next)
+      registry.set(Editor.renderedAtom, null)
+    }
   }, [src, page, registry])
 
   useEffect(() => {
@@ -139,6 +153,7 @@ export function Seite(props: {
     const rendered = Canvas.patch(document, result.success, active)
     if (rendered === null) return
     Shown.note(registry, page, document, at)
+    registry.set(Editor.renderedAtom, at)
     const path = active?.getAttribute(Canvas.FIELD)
     const now = path === null || path === undefined ? undefined : Canvas.fieldElements(rendered, path)[0]
     setRender({ embeds: now === undefined ? NO_EMBEDS : Canvas.embedsIn(now) })
@@ -161,6 +176,17 @@ export function Seite(props: {
     const definition = definitionAt(registry, field)
     if (definition !== undefined && isText(definition)) echo(document, field, typed)
   }, [document, field, lang, typed, render, registry])
+
+  // So does what an undo or a discarded draft brought back, wherever it is.
+  const broughtBack = useAtomValue(Editor.broughtBackAtom)
+  useLayoutEffect(() => {
+    if (document === null || broughtBack === null || lang !== null) return
+    for (const element of document.querySelectorAll(`[${Canvas.FIELD}]`)) {
+      const path = element.getAttribute(Canvas.FIELD) ?? ""
+      const definition = element === host.current ? undefined : definitionAt(registry, path)
+      if (definition !== undefined && isText(definition)) echo(document, path, registry.get(Editor.valueAtom(path)))
+    }
+  }, [document, broughtBack, lang, registry])
 
   const onHost = useCallback(
     (element: HTMLElement | null) => {
@@ -276,6 +302,15 @@ export function Seite(props: {
         if (frame.current !== null) show(frame.current, [place])
         return
       }
+      // A click on the empty sheet of a new Page is one to write there.
+      const started = registry.get(Editor.openAtom)
+      const isEmptySpot = link === null && tag === undefined && found?.element !== target && Canvas.sectionAt(target) === null
+      const beginning = isEmptySpot && lang === null && started.kind === "editing" ? Editor.beginningOf(started) : undefined
+      if (beginning !== undefined) {
+        setSession(null)
+        controller.goTo(beginning)
+        return
+      }
       if (found !== null && !isHere) {
         const record = Origin.recordOf(found.path) ?? ""
         setSession(null)
@@ -334,7 +369,7 @@ export function Seite(props: {
         const opened = document.getElementById(target.closest("[aria-controls]")?.getAttribute("aria-controls") ?? "")
         opened?.removeAttribute("hidden")
         chosen.current = opened === null ? at : null
-        controller.goTo(at, found?.words ?? "beside")
+        controller.goTo(at, found?.words ?? (REWORDED.has(definitionOf(at)?.type ?? "") ? null : "beside"))
         return
       }
       if (hit === null || definition === undefined) {
@@ -346,7 +381,8 @@ export function Seite(props: {
       }
       clicked.current = Canvas.sectionAt(event.target)
       chosen.current = hit.path
-      controller.selectField(hit.path)
+      if (IN_FORM.has(definition.type)) controller.goTo(hit.path, found?.words ?? null)
+      else controller.selectField(hit.path)
       setSession(isText(definition) ? { path: hit.path, element: hit.element, at: { left: event.clientX, top: event.clientY } } : null)
     }
     document.addEventListener("click", onClick, { capture: true })
@@ -418,7 +454,30 @@ export function Seite(props: {
     clicked.current = undefined
     if (!here) afterPress(() => Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" }))
   }, [selected, document, afterPress])
-  useFollow({ origins, frame, field, beside: docked, render, chosen, afterPress })
+  // From "Seite bearbeiten" on the website the person comes to what they looked at there.
+  useEffect(() => {
+    if (document === null || !fitted) return
+    const arrive = () => {
+      const arrival = Arrival.at(page, document)
+      if (arrival === undefined) return
+      const section = docked ? Canvas.sectionAt(arrival.element) : null
+      if (section !== null) {
+        clicked.current = section
+        controller.select(section)
+      }
+      window.scrollBy({ top: topOf(arrival.element) - Math.max(arrival.top, covered() + 40), behavior: "instant" })
+    }
+    arrive()
+    return Arrival.onAgain(arrive)
+  }, [document, fitted, page, docked, controller])
+
+  // The Site Fields show on the start page, and most of them at its end.
+  const opening = useMemo(() => {
+    const open = registry.get(Editor.openAtom)
+    return record === Api.SITE && open.kind === "editing" ? open.fields.map(({ name }) => name) : NOWHERE
+  }, [record, registry])
+  const valueOf = useCallback((path: string) => registry.get(Editor.valueAtom(path)), [registry])
+  useFollow({ origins, frame, field, beside: docked, render, chosen, fitted, opening, typed, valueOf, afterPress })
 
   // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
@@ -429,6 +488,7 @@ export function Seite(props: {
       return
     }
     const element = Canvas.sectionElement(document, selected)
+    setIsBelow(element === null)
     // A hidden Section, or one whose Variant breaks the render, is not on the page: its card goes below the page.
     if (element === null) {
       setAnchor(document.documentElement.getBoundingClientRect().bottom + (frame.current?.offsetTop ?? 0))
@@ -450,6 +510,14 @@ export function Seite(props: {
       Canvas.keepRoom(document, null)
     }
   }, [anchored, selected, document, render, fit])
+
+  // A Section that comes onto the page or grows takes its card along, and what someone writes in it stays before them.
+  const stood = useRef<{ readonly section: string | null; readonly anchor: number | null }>({ section: null, anchor: null })
+  useLayoutEffect(() => {
+    const before = stood.current
+    stood.current = { section: selected, anchor }
+    if (before.section === selected && before.anchor !== null && anchor !== null && card.current?.contains(window.document.activeElement)) window.scrollBy({ top: anchor - before.anchor, behavior: "instant" })
+  }, [selected, anchor])
 
   // The card leaves one Section and opens under another, which moves the page: what was clicked stays under the finger.
   useLayoutEffect(() => {
@@ -514,7 +582,7 @@ export function Seite(props: {
         />
       )}
       {anchored && (
-        <div ref={card} className="seite-card" style={{ top: anchor ?? 0, visibility: anchor === null ? "hidden" : undefined }}>
+        <div ref={card} className="seite-card" data-below={isBelow ? "" : undefined} style={{ top: anchor ?? 0, visibility: anchor === null ? "hidden" : undefined }}>
           {props.anchored}
         </div>
       )}
@@ -522,30 +590,57 @@ export function Seite(props: {
   )
 }
 
-/** The toolbar over the text it formats, on a wide screen; a narrow one has it under the bar. It stays in view while a long text scrolls under it. */
+/**
+ * The toolbar over the text it formats, on a wide screen; a narrow one has it under the bar. It stays in view while a long
+ * text scrolls under it, and goes to the text's other end while the line someone writes in is where it would lie.
+ */
 function Tools(props: { readonly host: HTMLElement; readonly frame: { readonly current: HTMLIFrameElement | null }; readonly children: ReactNode }) {
   const { host, frame } = props
   const bar = useRef<HTMLDivElement>(null)
-  const [box, setBox] = useState<{ readonly top: number; readonly left: number; readonly height: number } | null>(null)
+  const [box, setBox] = useState<{ readonly top: number; readonly left: number; readonly height: number; readonly below: boolean } | null>(null)
   useLayoutEffect(() => {
+    const page = host.ownerDocument
     const place = () => {
       const text = host.getBoundingClientRect()
       const height = (bar.current?.offsetHeight ?? 0) + 8
       const room = (frame.current?.clientWidth ?? 0) - (bar.current?.offsetWidth ?? 0) - 8
-      setBox({ top: (frame.current?.offsetTop ?? 0) + text.top - height, left: Math.max(8, Math.min(text.left, room)), height: height + text.height })
+      const top = frame.current?.getBoundingClientRect().top ?? 0
+      const line = lineOf(host)
+      // It lies above the text, or under the bar once the text's start is out of sight.
+      const above = Math.max(top + text.top - height, covered() + 12)
+      const below = line !== null && top + line.bottom > above && top + line.top < above + height
+      const next = { top: (frame.current?.offsetTop ?? 0) + text.top - (below ? 0 : height), left: Math.max(8, Math.min(text.left, room)), height: height + text.height, below }
+      setBox((now) => (now !== null && now.top === next.top && now.left === next.left && now.height === next.height && now.below === next.below ? now : next))
     }
     place()
     const observer = new ResizeObserver(place)
     observer.observe(host)
-    observer.observe(host.ownerDocument.documentElement)
+    observer.observe(page.documentElement)
     if (bar.current !== null) observer.observe(bar.current)
-    return () => observer.disconnect()
+    page.addEventListener("selectionchange", place)
+    window.addEventListener("scroll", place, { passive: true })
+    return () => {
+      observer.disconnect()
+      page.removeEventListener("selectionchange", place)
+      window.removeEventListener("scroll", place)
+    }
   }, [host, frame])
   return (
-    <div className="canvas-tools" style={box === null ? { visibility: "hidden" } : { top: box.top, height: box.height }}>
+    <div className="canvas-tools" data-below={box?.below ? "" : undefined} style={box === null ? { visibility: "hidden" } : { top: box.top, height: box.height }}>
       <div ref={bar} className="canvas-bar" style={{ marginLeft: box?.left }}>
         {props.children}
       </div>
     </div>
   )
+}
+
+/** The line of a text the cursor is in, or what is marked of it. */
+const lineOf = (host: HTMLElement): { readonly top: number; readonly bottom: number } | null => {
+  const selection = host.ownerDocument.getSelection()
+  if (selection === null || selection.rangeCount === 0 || !host.contains(selection.anchorNode)) return null
+  const range = selection.getRangeAt(0)
+  const box = range.getBoundingClientRect()
+  if (box.height > 0) return box
+  // An empty line has no text to measure.
+  return Canvas.elementOf(range.startContainer.childNodes[range.startOffset] ?? range.startContainer)?.getBoundingClientRect() ?? null
 }

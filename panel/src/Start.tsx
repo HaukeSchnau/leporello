@@ -17,7 +17,7 @@ import { tabsOf } from "./Rail.tsx"
 import { Picture, Row } from "./Row.tsx"
 import { Said } from "./Said.ts"
 import { Schedule } from "./Schedule.ts"
-import { OneTab } from "./OneTab.ts"
+import { searchingAtom } from "./Suche.tsx"
 import { Uploads } from "./Uploads.ts"
 import { openAtom as proposalsAtom, refreshOpen } from "./Vorschlag.tsx"
 
@@ -32,7 +32,7 @@ const greeting = (hour: number): string => (hour >= 5 && hour < 11 ? "Guten Morg
 function Task(props: { readonly href: string; readonly icon: IconName; readonly children: string }) {
   return (
     <li>
-      <a className="task" href={props.href} {...(props.href.startsWith("/") ? { target: OneTab.WEBSITE } : {})}>
+      <a className="task" href={props.href}>
         <Icon name={props.icon} />
         {props.children}
       </a>
@@ -133,9 +133,12 @@ export function Start(props: Nav.Loaded & {
           </Task>
         )}
         {nav.areas.length > 0 && (
-          <Task href="/" icon="pen">
-            Etwas auf der Website ändern
-          </Task>
+          <li>
+            <button className="task" type="button" onClick={() => registry.set(searchingAtom, "change")}>
+              <Icon name="pen" />
+              Etwas auf der Website ändern
+            </button>
+          </li>
         )}
         {hasDocuments && (
           <Task href="#/dokumente" icon="swap">

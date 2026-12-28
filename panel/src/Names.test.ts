@@ -26,3 +26,15 @@ it("calls an entry by its name, else by the document or Page it leads to, before
   expect(name({ datei: "https://www.example.org/bogen", name: null, stand: "2026-11-18", hinweis: null })).toBe("example.org/bogen")
   expect(name({ datei: null, name: null, stand: "2026-11-18", hinweis: null })).toBe("18.11.2026")
 })
+
+it("calls a Section by its first words, or else by those of its first entry that has some", () => {
+  const cards: ReadonlyArray<Dump.Field> = [
+    { name: "titel", label: "Überschrift", type: "text" },
+    { name: "karten", label: "Karten", type: "list", fields: [{ name: "zusatz", label: "Zusatz", type: "text" }, { name: "titel", label: "Titel", type: "text" }] },
+  ]
+  const karten = [{ id: "it_1", fields: { zusatz: null, titel: null } }, { id: "it_2", fields: { zusatz: null, titel: "Känguru der Mathematik" } }]
+  expect(Names.ofSection(cards, { titel: "Wettbewerbe", karten })).toBe("Wettbewerbe")
+  expect(Names.ofSection(cards, { titel: null, karten })).toBe("Känguru der Mathematik")
+  expect(Names.ofSection(cards, { titel: null, karten: null })).toBeUndefined()
+  expect(Names.ofSection([downloads], { eintraege: [{ id: "it_1", fields: { datei: SPORT, name: null, stand: null, hinweis: null } }] }, titleOf)).toBe("Sport")
+})

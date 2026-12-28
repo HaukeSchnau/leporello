@@ -21,6 +21,8 @@ export interface Origins {
   readonly at: (target: Element, x: number, y: number) => Found | null
   /** What shows a Field on the page, or what lies in it: the elements that name it, or the ones with its words or its picture. */
   readonly shown: (path: string) => ReadonlyArray<Element>
+  /** The links that lead to an address, as the page has it. */
+  readonly leading: (address: string) => ReadonlyArray<Element>
   /** The Page a link around an element leads to. */
   readonly linked: (element: Element) => string | null
 }
@@ -243,7 +245,9 @@ export const make = (page: Document, pages: ReadonlyArray<Api.PageSummary>): Ori
     ]
   }
 
-  return { at, shown, linked }
+  const leading = (address: string): ReadonlyArray<Element> => [...page.querySelectorAll(`a[href="${CSS.escape(address)}"]`)]
+
+  return { at, shown, leading, linked }
 }
 
 export * as Origin from "./Origin.ts"

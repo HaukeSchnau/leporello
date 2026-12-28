@@ -554,6 +554,14 @@ const UsedOn = Schema.Struct({ page: Schema.String, path: Schema.String, title: 
 /** A Page that uses a media file. */
 export interface UsedOn extends Schema.Schema.Type<typeof UsedOn> {}
 
+const FileUse = Schema.Struct({
+  ...UsedOn.fields,
+  /** What the Page says beside the file, each text with the Field it is edited in. */
+  says: Schema.Array(Schema.Struct({ field: Schema.String, text: Schema.String })),
+})
+/** A Page that uses the open file. */
+export interface FileUse extends Schema.Schema.Type<typeof FileUse> {}
+
 const Version = Schema.Struct({
   name: Schema.String,
   type: Schema.String,
@@ -667,7 +675,7 @@ const MediaDetail = Schema.Struct({
   record: MediaRecord,
   /** Its metadata Fields, alt text required when a Page shows the file where the Schema requires it. */
   fields: Dump.Fields,
-  uses: Schema.Array(UsedOn),
+  uses: Schema.Array(FileUse),
   /** Every version whose bytes are kept, newest first. */
   versions: Schema.Array(StoredVersionOf),
   /** The shapes the Site cuts the photo to on the Pages that use it. */

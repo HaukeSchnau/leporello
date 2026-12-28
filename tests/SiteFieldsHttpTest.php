@@ -157,7 +157,7 @@ final class SiteFieldsHttpTest extends TestCase
         $file = self::decode($this->api('GET', "media/$photo")['body']);
 
         self::assertIsArray($file['uses']);
-        self::assertContains(['page' => self::SITE, 'path' => 'site', 'title' => 'Auf allen Seiten'], $file['uses']);
+        self::assertContains(['page' => self::SITE, 'path' => 'site', 'title' => 'Auf allen Seiten', 'says' => []], $file['uses']);
     }
 
     public function testThePageForPathsWithoutOneShowsThemToo(): void

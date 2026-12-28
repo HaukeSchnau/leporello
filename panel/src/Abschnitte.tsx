@@ -8,6 +8,7 @@ import { Editor } from "./Editor.ts"
 import { Lost } from "./Lost.ts"
 import { Menu, MenuItem } from "./Menu.tsx"
 import { Names } from "./Names.ts"
+import { Panel } from "./Panel.ts"
 import { Sections } from "./Sections.ts"
 import { SectionOpen, useFocus } from "./Uebersetzung.tsx"
 
@@ -66,12 +67,6 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-  const add = (name: string, type: Dump.SectionType) => {
-    const section = Sections.make(name, type)
-    controller.changeSections(field.name, (now) => [...now, section])
-    controller.select(`${field.name}/${section.id}`)
-  }
-
   return (
     <div className="ol-stack">
       {props.showLabel && <h2 className="ol-h">{field.label}</h2>}
@@ -84,7 +79,7 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
           </ol>
         </SortableContext>
       </DndContext>
-      {lang === null && <Kit field={field} kit={props.editing.kit} isEmpty={sections.length === 0} onAdd={add} />}
+      {lang === null && <Kit field={field} kit={props.editing.kit} isEmpty={sections.length === 0} onAdd={(name, type) => controller.addSection(field.name, name, type)} />}
     </div>
   )
 }
@@ -104,9 +99,11 @@ function Row(props: {
   const sortable = useSortable({ id: section.id })
   const type = props.editing.kit[section.type]
   const name = type?.label ?? section.type
-  const variant = section.variant === null ? undefined : type?.variants[section.variant]
+  const variant = type === undefined || section.variant === null || Object.keys(type.variants).length < 2 ? undefined : type.variants[section.variant]
   const label = sectionLabel(props.position)
-  const words = type === undefined ? undefined : Names.words(type.fields, section.fields)
+  const auth = useAtomValue(Panel.authAtom)
+  const titleOf = (id: string) => (auth.kind === "in" ? (auth.pages.find((page) => page.id === id)?.title ?? undefined) : undefined)
+  const words = type === undefined ? undefined : Names.ofSection(type.fields, section.fields, titleOf)
   return (
     <li
       ref={sortable.setNodeRef}

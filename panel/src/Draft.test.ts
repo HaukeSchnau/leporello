@@ -391,5 +391,22 @@ describe("Draft", () => {
       expect(Draft.request(draft, valid)).toBeNull()
     })
   })
+
+  it("counts and sends the Section a new Page starts with only once someone wrote in it", () => {
+    const first: Sections.Section = { id: "se_01JFQC0A1T0000000000000001", type: "text", variant: null, tone: null, fields: { text: null } }
+    const written = { ...first, fields: { text: "Im März fahren wir." } }
+    const other = { ...first, id: "se_01JFQC0A1T0000000000000002", fields: { text: "Danach." } }
+    const page = Draft.begin(Draft.make({ keys: ["title", "inhalt"], live: {}, changeSet: null, stacks: ["inhalt"] }), { inhalt: first })
+    expect(page.values.inhalt).toEqual([first])
+    expect(Draft.canUndo(page)).toBe(false)
+    expect(Draft.count(page)).toBe(0)
+    expect(Draft.unsaved(page).values).toEqual({})
+    expect(Draft.request(page, valid)).toBeNull()
+
+    const beside = Draft.edit(page, "inhalt", [first, other])
+    expect(Draft.request(beside, valid)?.changes.map((change) => change.field)).toEqual([`inhalt/${other.id}`])
+    expect(Draft.unsaved(beside).values).toEqual({ inhalt: [other] })
+    expect(Draft.request(Draft.edit(page, "inhalt", [written]), valid)?.changes).toEqual([{ field: `inhalt/${first.id}`, before: null, after: written }])
+  })
 })
 

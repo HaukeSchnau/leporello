@@ -85,7 +85,7 @@ for (const width of [1440, 390]) {
       await openPage(page, "Kontakt")
       await openSettings(page)
       await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
-      await expect(visibility(page)).toContainText("Menü, Übersichten und die Suche lassen sie weg.")
+      await expect(visibility(page)).toContainText("Steht nirgends, auch nicht in der Suche.")
       await expect(status(page)).toContainText(/Online ist noch der bisherige Stand\s*Gespeichert: 1 Änderung/)
       await publish(page).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
@@ -128,27 +128,18 @@ for (const width of [1440, 390]) {
       expect(await answers(page, site, "/kontakt/")).toBe(404)
     })
 
-    test("where the Template lets the search find unlisted Pages, the choice says so", async ({ page, site }) => {
-      const schema = "releases/test/site/schema.php"
-      await site.write(schema, (await site.read(schema)).replace("Template::make('termin', 'Termin')->", "Template::make('termin', 'Termin')->search(unlisted: true)->"))
-      await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
-      await openSettings(page)
-      await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
-      await expect(visibility(page)).toContainText("Menü und Übersichten lassen sie weg, die Suche findet sie.")
-    })
-
     test("a Site's own menu switch and who sees the Page are one question", async ({ page, site }) => {
       const schema = "releases/test/site/schema.php"
       await site.write(
         schema,
-        (await site.read(schema)).replace("Template::make('termin', 'Termin')->fields(", "Template::make('termin', 'Termin')->menuField('nurListe', hides: true)->fields(Toggle::make('nurListe', 'Nur in Listen, nicht im Menü'),"),
+        (await site.read(schema)).replace("Template::make('termin', 'Termin')->fields(", "Template::make('termin', 'Termin')->menuField('nurListe', hides: true)->fields(Toggle::make('nurListe', 'Nur in Listen, nicht im Menü')->help('Am Rand steht sie weiter.'),"),
       )
       await logIn(page, site)
       await openPage(page, "Brotbackkurs")
       await expect(card(page).getByRole("switch", { name: "Nur in Listen, nicht im Menü" })).toHaveCount(0)
       await openSettings(page)
       await expect(visibility(page).getByRole("radio", { name: /^Im Menü/ })).toBeChecked()
+      await expect(visibility(page).getByRole("radio", { name: /^Nicht im Menü/ })).toHaveAccessibleName(/zeigen sie weiter\. Am Rand steht sie weiter\.$/)
       await visibility(page).getByRole("radio", { name: /^Nicht im Menü/ }).check()
       await publish(page).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
@@ -220,19 +211,29 @@ for (const width of [1440, 390]) {
       await page.getByRole("textbox", { name: "Titel" }).fill("Hoffest")
       await page.getByRole("button", { name: "Weiter" }).click()
       const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date())
+      await card(page).getByRole("tab", { name: "Neuigkeit" }).click()
       await expect(card(page).getByLabel("Datum (Pflichtfeld)")).toHaveValue(today)
       await publish(page).click()
       await expect(status(page)).toContainText("Die Seite ist online.")
       expect(await answers(page, site, "/aktuelles/hoffest/")).toBe(200)
     })
 
-    test("a new Page without Sections is sent to where the first one is added", async ({ page, site }) => {
+    test("a new Page that can't be without a Section is sent to the text of the one it starts with, or to where the first one is added", async ({ page, site }) => {
       await logIn(page, site)
       await newPage(page)
       await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
       await page.getByRole("button", { name: "Weiter" }).click()
       await expect(status(page)).toContainText("Entwurf, noch nicht online")
       await expect(page.locator(".bar-why")).toHaveCount(0)
+      await publish(page).click()
+      await expect(card(page).locator('[contenteditable="true"]')).toBeFocused()
+      await expect(card(page).getByRole("alert")).toContainText("Bitte füll dieses Feld aus.")
+
+      const outline = page.getByRole("navigation", { name: "Abschnitte" }).first()
+      if (width < 900) await page.getByRole("button", { name: "Alle Abschnitte" }).click()
+      await page.getByRole("button", { name: "Abschnitt 1 entfernen" }).click()
+      if (width < 900) await page.getByRole("button", { name: "Schließen" }).click()
+      await expect(outline).toBeVisible()
       await publish(page).click()
       const add = page.getByRole("button", { name: "Abschnitt hinzufügen" })
       await expect(add).toBeFocused()
