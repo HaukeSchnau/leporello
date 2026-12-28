@@ -11,6 +11,7 @@ import { Areas } from "./Areas.ts"
 import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Recent } from "./Recent.ts"
 import { needsTranslation, PageOpen } from "./Uebersetzung.tsx"
 import { Visibility } from "./Visibility.ts"
 
@@ -21,24 +22,6 @@ const nameOf = PageTree.called
 
 /** How many of a folder's Pages show that are listed by a date, before the person asks for the rest. */
 const NEWEST = 20
-
-/** Where the browser keeps the Page the person opened last, so the list stands open on the way to it. */
-const lastKey = (account: string) => `leporello.last.${account}`
-const readLast = (account: string): string | null => {
-  try {
-    return localStorage.getItem(lastKey(account))
-  } catch {
-    return null
-  }
-}
-/** Notes the Page the person opened. */
-export const opened = (account: string, page: string) => {
-  try {
-    localStorage.setItem(lastKey(account), page)
-  } catch {
-    // The list opens as the person left it.
-  }
-}
 
 /** The folders someone opened, by path, which the browser keeps for their next visit. */
 const foldersKey = (account: string) => `leporello.folders.${account}`
@@ -102,7 +85,7 @@ export function PageList(props: Omit<ListProps, "current"> & {
   const registry = useContext(RegistryContext)
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState("")
-  const [current] = useState(() => readLast(props.account))
+  const [current] = useState(() => Recent.read(props.account).find((id) => id.startsWith("pg_")) ?? null)
   const folders = useMemo(() => PageTree.folders(Areas.others(areas, pages)), [areas, pages])
   const rare = folders.filter(PageTree.isRare)
   const { isOpen, isOnTheWay, toggle } = useFolders(props.account, pages.find((page) => page.id === current)?.path)

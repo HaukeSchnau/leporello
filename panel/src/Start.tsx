@@ -205,20 +205,20 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   const { pages, dump, nav } = props
   const library = useAtomValue(Library.libraryAtom)
   const proposals = useAtomValue(proposalsAtom)
-  const about = (record: string) => {
+  const about = (record: string, created?: string) => {
     if (record === Api.SITE) return { href: `#/seiten/${record}`, lead: <Picture src={null} icon="contact" /> }
     if (record.startsWith("md_")) {
       const file = library.kind === "loaded" ? library.files.find((candidate) => candidate.id === record) : undefined
       return { href: `#/medien/${record}`, lead: <Picture src={file?.thumbnail} icon={file !== undefined && Kind.of(file.type) === "pdf" ? "document" : "photo"} /> }
     }
     const page = pages.find((candidate) => candidate.id === record)
-    const area = nav.areas.find((candidate) => candidate.name === page?.template)
+    const area = nav.areas.find((candidate) => candidate.name === (page?.template ?? created))
     return { href: page === undefined ? null : `#/seiten/${record}`, lead: <Picture src={page?.entry?.thumbnail} icon={area?.icon ?? "page"} /> }
   }
   const rows = [
     ...proposals.map((proposal) => <Row key={proposal.id} href={`#/vorschlaege/${proposal.id}`} lead={<Picture src={null} icon="star" />} title={proposal.note ?? "Vorschlag"} detail={`Vorschlag${proposal.assistant === null ? "" : ` von ${proposal.assistant}`}, wartet auf eine Entscheidung`} state={{ kind: "changed", text: "Vorschlag" }} />),
     ...props.drafts.map((draft) => {
-      const { href, lead } = about(draft.record)
+      const { href, lead } = about(draft.record, draft.created)
       const kind = draft.created === undefined ? (draft.changes === 1 ? "1 Änderung" : `${draft.changes} Änderungen`) : (dump.templates[draft.created]?.label ?? "Neue Seite")
       const age = draft.days === null || draft.days === 0 ? "heute" : draft.days === 1 ? "gestern" : `vor ${draft.days} Tagen`
       return <Row key={`${draft.record} ${draft.by}`} href={href} lead={lead} title={draft.title ?? "Ohne Titel"} detail={`${kind}, ${draft.mine ? "von dir" : `von ${draft.by}`}, ${age}`} state={draft.created === undefined ? { kind: "changed", text: "Geändert" } : { kind: "draft", text: "Entwurf" }} />

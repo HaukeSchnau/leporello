@@ -46,6 +46,8 @@ const forAThumb = (page: Page) =>
   page.evaluate(() => ({
     sideways: document.documentElement.scrollWidth - window.innerWidth,
     small: [...document.querySelectorAll<HTMLElement>("main :is(a, button, summary, input:not([type=file])), nav :is(a, button)")]
+      // A box is ticked by a press anywhere on its label.
+      .map((element) => element.closest<HTMLElement>("label") ?? element)
       .filter((element) => element.checkVisibility() && element.getBoundingClientRect().height < 43.5)
       .map((element) => `${element.textContent?.trim() || element.getAttribute("aria-label")}: ${Math.round(element.getBoundingClientRect().height)}`),
   }))
@@ -196,7 +198,7 @@ for (const width of [1440, 390]) {
 
       test("the addresses that mails and Assistants link to still open their screens", async ({ page, site }) => {
         await logIn(page, site)
-        for (const [hash, heading] of [["medien", "Fotos und Dateien"], ["nachrichten", "Anfragen"], ["geplant", "Geplante Änderungen"], ["seiten/neu", "Neue Seite"], ["konten", "Team"], ["server", "Technik"], ["anmeldung", "Name und Anmeldung"], ["passwort", "Passwort ändern"], ["assistenten", "KI-Assistenten"], [`seiten/${KURS}`, "Brotbackkurs"]] as const) {
+        for (const [hash, heading] of [["medien", "Fotos"], ["nachrichten", "Anfragen"], ["geplant", "Geplante Änderungen"], ["seiten/neu", "Neue Seite"], ["konten", "Team"], ["server", "Technik"], ["anmeldung", "Name und Anmeldung"], ["passwort", "Passwort ändern"], ["assistenten", "KI-Assistenten"], [`seiten/${KURS}`, "Brotbackkurs"]] as const) {
           await page.goto(`${site.url}/panel/#/${hash}`)
           await expect(main(page).getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible()
         }

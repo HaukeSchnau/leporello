@@ -108,10 +108,19 @@ final readonly class HistoryApi
         return PanelApi::json(200, ['history' => array_slice($entries, 0, (int) $limit)]);
     }
 
+    /** @return list<string> the Pages and files that `adopt` took into the log whole with $set, as they were found: nobody's news */
+    private static function takenWhole(ChangeSet $set): array
+    {
+        return $set->author !== 'sync' ? [] : array_column(array_filter($set->changes, static fn (FieldChange $change): bool => in_array($change->field, ['$page', '$media'], true) && $change->after !== null), 'page');
+    }
+
     /** @return list<Entry> */
     private function entries(ChangeSet $set): array
     {
-        $records = array_values(array_unique(array_column($set->changes, 'page')));
+        $records = array_values(array_diff(array_unique(array_column($set->changes, 'page')), self::takenWhole($set)));
+        if ($records === []) {
+            return [];
+        }
         $pages = array_values(array_filter($records, Ids::isPage(...)));
         $by = $this->by($set);
         if ($set->ordersPages()) {

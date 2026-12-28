@@ -9,16 +9,27 @@ import type { Option } from "./TargetSearch.tsx"
 // What a link may lead to, in the order a person expects it: the Pages of the menu first, then what a Template
 // lists by a date, such as news, the newest first and with its year.
 
-const plain = (text: string) => text.toLowerCase().trim()
+/** Whether a title is just what a person typed. */
+export const isExact = (title: string, query: string): boolean => query.trim() !== "" && PageTree.plain(title.trim()) === PageTree.plain(query.trim())
 
-/** The Pages that fit the query: one of just that name first, then the others of the menu, those that are in none, and the dated ones. */
+/** Whether each word a person typed starts one of the title: "tür" is in "Tür" before it is in "Abitur". A date is looked for elsewhere. */
+export const starts = (title: string, query: string): boolean => {
+  const words = PageTree.plain(title).split(/[^\p{L}\p{N}]+/u)
+  return PageTree.plain(query.trim())
+    .split(/\s+/)
+    .every((typed) => PageTree.datePrefix(typed) !== undefined || typed.split(/[^\p{L}\p{N}]+/u).every((part) => part === "" || words.some((word) => word.startsWith(part))))
+}
+
+/**
+ * The Pages that fit the query: one of just that name first, then the others of the menu, those that are in none, and
+ * the dated ones. Of each, those with a word that starts as typed come first.
+ */
 export const pages = (all: ReadonlyArray<Api.PageSummary>, query: string): ReadonlyArray<Api.PageSummary> => {
-  const wanted = plain(query)
-  const rank = (page: Api.PageSummary) => (page.date !== undefined ? 3 : wanted !== "" && plain(page.title ?? "") === wanted ? 0 : page.status === "listed" ? 1 : 2)
+  const rank = (page: Api.PageSummary) => (page.date !== undefined ? 3 : isExact(page.title ?? "", query) ? 0 : page.status === "listed" ? 1 : 2) + (starts(page.title ?? "", query) ? 0 : 0.5)
   const inTree = PageTree.entries(all).map(({ page }) => page)
   return PageTree.search(inTree, query)
     .map((page, at) => ({ page, at, rank: rank(page) }))
-    .toSorted((a, b) => a.rank - b.rank || (a.rank === 3 ? (b.page.date ?? "").localeCompare(a.page.date ?? "") : 0) || a.at - b.at)
+    .toSorted((a, b) => a.rank - b.rank || (a.rank >= 3 ? (b.page.date ?? "").localeCompare(a.page.date ?? "") : 0) || a.at - b.at)
     .map(({ page }) => page)
 }
 

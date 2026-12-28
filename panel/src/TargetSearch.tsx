@@ -1,4 +1,5 @@
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react"
+import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react"
+import { Icon, type IconName } from "./Icon.tsx"
 
 // One list to choose from by searching: the cursor stands in the box, arrow keys move, Enter takes, Escape leaves.
 // It knows nothing of links, so a Field that names Pages can use it with one tab of its own.
@@ -8,29 +9,35 @@ export interface Option {
   readonly title: string
   readonly detail?: string | undefined
   readonly picture?: string | undefined
+  /** Stands where a picture would. */
+  readonly icon?: IconName | undefined
+  /** The heading it stands under, with those next to it of the same group. */
+  readonly group?: string | undefined
 }
 
-export interface Tab {
+export interface Tab<O extends Option = Option> {
   readonly key: string
   readonly label: string
-  readonly options: (query: string) => ReadonlyArray<Option>
+  readonly options: (query: string) => ReadonlyArray<O>
 }
 
 /** How many a list shows. Whoever looks for one further down types a letter more. */
 const SHOWN = 50
 
-export function TargetSearch(props: {
-  readonly tabs: ReadonlyArray<Tab>
+export function TargetSearch<O extends Option = Option>(props: {
+  readonly tabs: ReadonlyArray<Tab<O>>
   readonly label: string
   readonly placeholder: string
   readonly start?: string
   readonly startTab?: string
   /** What the typed text is by itself, such as an address. It stands first. */
-  readonly typed?: (text: string) => Option | undefined
-  readonly onChoose: (option: Option) => void
+  readonly typed?: (text: string) => O | undefined
+  readonly onChoose: (option: O) => void
   /** Takes what was typed as the person goes on to something else. The search closes once their press is over. */
-  readonly onLeave?: (option: Option) => void
+  readonly onLeave?: (option: O) => void
   readonly onClose: () => void
+  /** What the button that closes it says. */
+  readonly close?: string
 }) {
   const id = useId()
   const box = useRef<HTMLDivElement>(null)
@@ -92,7 +99,7 @@ export function TargetSearch(props: {
           onKeyDown={onKeyDown}
         />
         <button className="chipbtn" type="button" onClick={props.onClose}>
-          Abbrechen
+          {props.close ?? "Abbrechen"}
         </button>
       </div>
       {props.tabs.length > 1 && (
@@ -115,13 +122,16 @@ export function TargetSearch(props: {
       )}
       <div id={id} role="listbox" aria-label={tab?.label ?? props.label}>
         {options.map((option, i) => (
-          <button key={option.id} id={`${id}-${i}`} role="option" type="button" tabIndex={-1} aria-selected={option === active} onMouseDown={(event) => event.preventDefault()} onClick={() => props.onChoose(option)}>
-            {option.picture !== undefined && <img className="lk-pic" src={option.picture} alt="" loading="lazy" />}
+          <Fragment key={option.id}>
+          {option.group !== undefined && option.group !== options[i - 1]?.group && <div className="tg-g" role="presentation">{option.group}</div>}
+          <button id={`${id}-${i}`} role="option" type="button" tabIndex={-1} aria-selected={option === active} onMouseDown={(event) => event.preventDefault()} onClick={() => props.onChoose(option)}>
+            {option.picture !== undefined ? <img className="lk-pic" src={option.picture} alt="" loading="lazy" /> : option.icon !== undefined && <span className="lk-pic lk-ico"><Icon name={option.icon} /></span>}
             <span className="lk-t">
               <span>{option.title}</span>
               {option.detail !== undefined && <small>{option.detail}</small>}
             </span>
           </button>
+          </Fragment>
         ))}
       </div>
       <span className="hint" role="status">
