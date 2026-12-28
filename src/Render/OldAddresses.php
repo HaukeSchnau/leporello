@@ -37,16 +37,19 @@ final readonly class OldAddresses
         }
         $byPath = [];
         $problems = [];
+        $seen = [];
         foreach ($rules as $from => $to) {
             $from = (string) $from;
             $address = self::address($from, $to);
             if (is_array($address)) {
-                foreach ($byPath[$address['path']] ?? [] as $other) {
-                    if (count($other['query']) === count($address['query']) && array_diff_assoc($other['query'], $address['query']) === []) {
-                        $address = 'is there twice: a slash at the end and the order of the parameters make no difference';
-                        break;
-                    }
+                // By key, since an older website may have thousands of addresses at one path, such as /?p=1003.
+                $query = $address['query'];
+                ksort($query, SORT_STRING);
+                $key = $address['path'] . serialize($query);
+                if (isset($seen[$key])) {
+                    $address = 'is there twice: a slash at the end and the order of the parameters make no difference';
                 }
+                $seen[$key] = true;
             }
             if (is_string($address)) {
                 $problems[] = ['path' => $from, 'message' => $address];
