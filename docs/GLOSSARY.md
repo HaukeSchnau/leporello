@@ -209,6 +209,11 @@ _Avoid_: Nachrichten, Posteingang
 **Entwurf**: what someone changed or started and nobody else sees online yet: an editing **Change set**. "Noch nicht online" is the heading over all of them.
 _Avoid_: Änderungssatz, Version
 
+**Übernehmen**: make a colleague's draft one's own, to finish or publish (**Takeover** in code). The colleague is told.
+_Avoid_: sperren, entsperren, since nobody is ever locked out
+
+**Diese Änderung zurücknehmen**: undo one entry of the **Change log**, online at once. **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+
 **Selten gebraucht**: the Pages somebody opens once in years, such as the Impressum.
 
 **Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.

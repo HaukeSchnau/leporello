@@ -47,7 +47,8 @@ export type Outcome =
     }
   /** Took the Page off the Website as `id`, which "Rückgängig" takes back. */
   | { readonly kind: "offline"; readonly id: string }
-  | { readonly kind: "reverted" }
+  /** `earlier`: an entry of the history, after which others may have changed more. */
+  | { readonly kind: "reverted"; readonly earlier: boolean }
 
 export interface Editing {
   readonly kind: "editing"
@@ -78,6 +79,10 @@ export interface Editing {
   readonly moved: ReadonlyArray<Api.Moved>
   /** Who did, by name, where the server knows. */
   readonly movedBy: string | null
+  /** What colleagues have open on the record. */
+  readonly others: ReadonlyArray<Api.TeamDraft>
+  /** Names the live state that was loaded, so that a look tells whether someone published since. */
+  readonly shows: string | null
   /** Whole days since the draft was last saved, or null without a draft. */
   readonly days: number | null
   /** A "Rückgängig" that conflicted, which waits for the editor to resolve it. */
@@ -606,12 +611,13 @@ const isAgreed = (moved: Api.Moved, changes: ReadonlyArray<Draft.Change>) =>
   moved.page === undefined && moved.field === "$status" && changes.some((change) => change.page === undefined && change.field === "$status" && change.after === moved.now)
 
 /** The record once the server said what is live: the set it holds, what moved under it and the Page's Status. */
-const heard = (open: Editing, { changeSet, translations, status }: Api.Saved): Editing => ({
+const heard = (open: Editing, { changeSet, translations, status, others }: Api.Saved): Editing => ({
   ...open,
+  others,
   moved: disputed(changeSet?.moved ?? [], changeSet?.changes ?? []),
   movedBy: changeSet?.movedBy ?? null,
   days: changeSet?.days ?? null,
-  translations: translations ?? {},
+  translations: translations ?? open.translations,
   ...(status === undefined ? {} : { live: status, draft: Draft.withLive(open.draft, "$status", status) }),
 })
 
@@ -689,7 +695,7 @@ const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt
 
 const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es so nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
 
-/** Every few seconds while a draft is open, the panel asks whether the live Site moved under it. */
+/** This often while a record is open and seen, the panel asks what colleagues did to it: published, or have open. */
 const RECHECK_MS = 30_000
 
 /**
@@ -1012,6 +1018,8 @@ export const make = (options: {
         refused: {},
         moved: changeSet?.moved ?? [],
         movedBy: changeSet?.movedBy ?? null,
+        others: detail.others,
+        shows: detail.live,
         days: changeSet?.days ?? null,
         revert: detail.revert,
         outcome: null,
@@ -1090,6 +1098,8 @@ export const make = (options: {
         refused: {},
         moved: disputed(changeSet?.moved ?? [], changeSet?.changes ?? []),
         movedBy: changeSet?.movedBy ?? null,
+        others: result.success.others,
+        shows: result.success.live,
         days: changeSet?.days ?? null,
         revert,
         outcome: null,
@@ -1101,9 +1111,14 @@ export const make = (options: {
     )
   }
 
-  const reloadAfterStale = async (page: string) => {
+  const reloadAfterStale = async (page: string, takenBy: string | null = null) => {
     // Someone who went on to another record stays there.
     if (current()?.page !== page) return
+    if (takenBy !== null) {
+      // The list of what became of the person's drafts says who has it now, on every screen.
+      options.onPublished()
+      return open(page)
+    }
     return open(page, "In einem anderen Tab wurde diese Seite inzwischen gespeichert. Du siehst jetzt den neuesten Stand.")
   }
 
@@ -1207,7 +1222,7 @@ export const make = (options: {
           again = true
           return null
         }
-        await reloadAfterStale(before.page)
+        await reloadAfterStale(before.page, result.failure.takenBy)
         return null
       case "Api.Unauthorized":
         unauthorized(result.failure)
@@ -1326,19 +1341,29 @@ export const make = (options: {
   }
 
   /**
-   * Asks which Fields of the draft moved on the live Site, and whether visitors see the Page. A Status both people
-   * want falls out of the draft; everything else in it stays as it is.
+   * Asks which Fields of the draft moved on the live Site, whether visitors see the Page, and what colleagues have open
+   * on it. A Status both people want falls out of the draft; everything else in it stays as it is. A record without a
+   * draft shows what a colleague published on it, and one whose draft a colleague took over shows what is left.
    */
   const recheck = async (): Promise<ReadonlyArray<Api.Moved>> => {
     const target = current()
     if (target === undefined) return []
     const [here, before] = [look(), applied]
-    const result = await run(Api.changeSet(target.page))
+    const result = await run(Api.changeSet(target.page, { live: target.shows, draft: target.draft.changeSet }))
     // An autosave or a resolution answered since, or another record is open: this answer is the older one.
     if (Result.isSuccess(result) && (!here() || before !== applied)) return current()?.moved ?? []
     if (Result.isFailure(result)) {
       if (result.failure._tag === "Api.Unauthorized") unauthorized(result.failure)
       return target.moved
+    }
+    const { published, takenBy } = result.success
+    if (takenBy !== undefined) {
+      await reloadAfterStale(target.page, takenBy)
+      return []
+    }
+    if (published !== undefined && Draft.count(target.draft) === 0 && !isWriting()) {
+      await open(target.page, `${published} hat hier gerade etwas veröffentlicht. Du siehst schon den neuen Stand.`)
+      return []
     }
     registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...heard(editing, result.success), days: result.success.changeSet?.days ?? editing.days })))
     const { changeSet } = result.success
@@ -1448,7 +1473,7 @@ export const make = (options: {
     }
     switch (result.failure._tag) {
       case "Api.Stale":
-        return reloadAfterStale(target.page)
+        return reloadAfterStale(target.page, result.failure.takenBy)
       case "Api.Conflicted": {
         const { moved, movedBy } = result.failure.changeSet ?? { moved: [], movedBy: null }
         return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, movedBy })))
@@ -1530,7 +1555,7 @@ export const make = (options: {
     }
     switch (result.failure._tag) {
       case "Api.Stale":
-        await reloadAfterStale(target.page)
+        await reloadAfterStale(target.page, result.failure.takenBy)
         return null
       case "Api.Conflicted":
         await recheck()
@@ -1575,7 +1600,7 @@ export const make = (options: {
     }
     switch (result.failure._tag) {
       case "Api.Stale":
-        return reloadAfterStale(target.page)
+        return reloadAfterStale(target.page, result.failure.takenBy)
       case "Api.Unauthorized":
         return unauthorized(result.failure)
       case "Api.Conflicted": {
@@ -1591,20 +1616,19 @@ export const make = (options: {
   }
 
   /**
-   * "Rückgängig": takes the last Publish back through a Change set that reverts it, or resolves and
-   * publishes the revert that conflicted.
+   * "Rückgängig": takes the last Publish back, or the one the history names as `earlier`, through a Change set that
+   * reverts it, or resolves and publishes the revert that conflicted.
    */
-  const revert = async (choices?: ReadonlyArray<Api.Choice>) => {
+  const revert = async (choices?: ReadonlyArray<Api.Choice>, earlier?: string) => {
     const target = current()
-    const id = target?.revert?.reverts ?? (target?.outcome?.kind === "published" || target?.outcome?.kind === "offline" ? target.outcome.id : undefined)
+    const id = earlier ?? target?.revert?.reverts ?? (target?.outcome?.kind === "published" || target?.outcome?.kind === "offline" ? target.outcome.id : undefined)
     if (target === undefined || id === undefined) return
     const here = look()
     const result = await run(Api.revert({ csrf, page: target.page, id, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
     if (Result.isSuccess(result)) {
-      if (target.outcome?.kind === "published" && target.outcome.draft.created) return gone(here(), "Rückgängig gemacht. Die neue Seite ist nicht mehr auf der Website.", target.page)
       if (here()) {
         await open(target.page)
-        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "reverted" } })))
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "reverted", earlier: earlier !== undefined || choices !== undefined } })))
       }
       return options.onPublished()
     }
@@ -1834,14 +1858,33 @@ export const make = (options: {
     void flush()
   }
 
-  /** Puts what a version of the open record held into the draft, as one undo step, and says what of it could not come. */
-  const bringBack = (version: Api.RecordVersion, said: (lost: ReadonlyArray<string>) => string) => {
+  /** Puts what a version of the open record held into the draft, as one undo step. The answer names what of it could not come. */
+  const bringBack = (version: Api.RecordVersion): ReadonlyArray<string> => {
     const shown = current()
-    if (shown === undefined) return
+    if (shown === undefined) return []
     const { draft, lost } = Versions.broughtBack(shown, version)
-    registry.set(openAtom, { ...shown, draft, refused: {} })
-    registry.set(noticeAtom, said(lost))
+    registry.set(openAtom, { ...shown, draft, refused: {}, outcome: null })
+    registry.set(noticeAtom, null)
     void flush()
+    return lost
+  }
+
+  /** Makes a colleague's draft the person's own, beside what they changed themselves, and opens it. */
+  const takeOver = async (draft: Api.TeamDraft): Promise<void> => {
+    const here = look()
+    await flush()
+    const result = await run(Api.takeDraft({ csrf, id: draft.id }))
+    if (Result.isFailure(result)) {
+      if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
+      registry.set(noticeAtom, result.failure._tag === "Api.Refused" ? result.failure.message : "Übernehmen hat nicht geklappt. Versuch es gleich noch einmal.")
+      return void recheck()
+    }
+    const { record, by, left } = result.success
+    const both = left.length === 0 ? "" : ` ${left.length === 1 ? "Eine Stelle habt" : `${left.length} Stellen habt`} ihr beide geändert: Hier steht deine Fassung, die von ${by} bleibt offen.`
+    const notice = `Der Entwurf von ${by} gehört jetzt dir. Online ist davon noch nichts.${both}`
+    options.onPublished()
+    if (here()) await open(record, notice)
+    else registry.set(noticeAtom, notice)
   }
 
   /** Takes a delete back, as one undo step. */
@@ -1864,13 +1907,13 @@ export const make = (options: {
       const result = await run(Api.discardDraft({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
       if (Result.isFailure(result)) {
         if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
-        if (result.failure._tag === "Api.Stale") return reloadAfterStale(target.page)
+        if (result.failure._tag === "Api.Stale") return reloadAfterStale(target.page, result.failure.takenBy)
         return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")
       }
     }
     seen.delete(target.page)
     dropCopy(ownKey(target.page))
-    const notice = target.created ? "Der Entwurf ist verworfen." : "Der Entwurf ist verworfen. Online ist alles so, wie es war."
+    const notice = target.created ? "Der Entwurf ist verworfen." : "Deine Änderungen sind verworfen. Online ist alles so, wie es war."
     registry.set(discardedAtom, { page: target.page, id, rev, unsaved, notice })
     if (target.created) return gone(here(), notice, target.page)
     options.onPublished()
@@ -1915,7 +1958,8 @@ export const make = (options: {
       writeBackup(open)
     })
     const onFocus = () => void recheck()
-    const interval = setInterval(() => registry.get(countAtom) > 0 && onFocus(), RECHECK_MS)
+    // A tab nobody looks at asks nothing.
+    const interval = setInterval(() => document.visibilityState === "visible" && onFocus(), RECHECK_MS)
     window.addEventListener("focus", onFocus)
     uploads.start()
     return () => {
@@ -2070,12 +2114,20 @@ export const make = (options: {
     deletePage,
     deleteWithPage,
     bringBack,
+    takeOver,
     keepPage,
     discard,
     restoreDiscarded,
     leaveField,
     start,
   }
+}
+
+/** Whether the person has the cursor in a text, in the panel or on the page in its frame. */
+const isWriting = (): boolean => {
+  const at = document.activeElement
+  const within = at instanceof HTMLIFrameElement ? at.contentDocument?.activeElement : at
+  return within?.matches("input, textarea, [contenteditable]:not([contenteditable=false])") === true
 }
 
 /**

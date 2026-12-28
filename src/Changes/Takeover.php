@@ -1,0 +1,171 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
+use Leporello\ContentError;
+use Leporello\Json;
+use Leporello\Schema\Site;
+use Leporello\TestHooks;
+
+/**
+ * A colleague's draft becomes someone else's own, to finish or publish. Whoever logs in may do it, as they may publish.
+ *
+ * An editor has one draft per record, so a draft that meets one takes in what the other changes elsewhere. Where both
+ * changed the same, neither is overwritten: that part stays the colleague's draft. A colleague who loses a draft keeps
+ * the record of it under its old ID for 30 days, which tells them, and tells a tab they still have open.
+ */
+final readonly class Takeover
+{
+    private string $pending;
+    private AtomicFiles $files;
+
+    /** @param string $content the Site's `content/` folder */
+    public function __construct(string $content, private Publish $publish, private EditingChangeSets $sets, private Site $schema)
+    {
+        $this->pending = "$content/.changes/pending";
+        $this->files = new AtomicFiles("$content/.changes/tmp");
+    }
+
+    /**
+     * Makes the draft $id the draft of $author.
+     *
+     * @return array{result: 'taken', id: string, record: string, from: string, left: ?ChangeSet}|array{result: 'gone'|'same'|'unfit'}
+     *     `left` is what stays with the colleague; `same` when that is all of it, `unfit` when the two make no sound draft together
+     */
+    public function __invoke(string $author, string $id): array
+    {
+        return $this->publish->hold(function () use ($author, $id): array {
+            $draft = $this->sets->draft($id);
+            $record = $draft?->record();
+            if ($draft === null || $record === null) {
+                return ['result' => 'gone'];
+            }
+            if ($draft->author === $author) {
+                return ['result' => 'taken', 'id' => $id, 'record' => $record, 'from' => $author, 'left' => null];
+            }
+            $own = $this->sets->of($author, $record);
+            if ($own === null) {
+                $next = $draft->handedTo(Ids::newChangeSet(), $author, TestHooks::now());
+                $left = [];
+            } else {
+                [$changes, $left] = $this->joined($own, $draft);
+                if (Json::equal(self::json($changes), self::json($own->changes)) && $left !== []) {
+                    return ['result' => 'same'];
+                }
+                if (!$this->isSound($changes, $own, $draft)) {
+                    return ['result' => 'unfit'];
+                }
+                $next = $own->edited($changes, TestHooks::now())->on($record);
+            }
+            // The new one first: a request that dies in between leaves the changes twice, and never nowhere.
+            $this->write($next);
+            $rest = $left === [] ? null : $draft->leftWith(Ids::newChangeSet(), $left)->on($record);
+            if ($rest !== null) {
+                $this->write($rest);
+            }
+            $this->write($draft->takenBy($author, TestHooks::now()));
+
+            return ['result' => 'taken', 'id' => $next->id, 'record' => $record, 'from' => $draft->author, 'left' => $rest];
+        });
+    }
+
+    /**
+     * The changes of $own with those of $draft that touch nothing in it, and those that do.
+     *
+     * @return array{list<FieldChange>, list<FieldChange>}
+     */
+    private function joined(ChangeSet $own, ChangeSet $draft): array
+    {
+        [$changes, $left] = [$own->changes, []];
+        $deletes = $this->deletesItsRecord($own) || $this->deletesItsRecord($draft);
+        foreach ($draft->changes as $change) {
+            $touching = array_values(array_filter($own->changes, fn (FieldChange $other): bool => $deletes || $this->touch($change, $other)));
+            if ($touching === []) {
+                $changes[] = $change;
+            } elseif (count($touching) === 1 && self::isAt($change, $touching[0]) && Json::equal($change->after, $touching[0]->after)) {
+                // Both want the same.
+                continue;
+            } elseif (str_ends_with($change->field, '/$order') && self::addsOrRemoves($draft, $change)) {
+                // Its Sections come along, each behind the one it follows there.
+                $order = (int) array_search($touching[0], $changes, true);
+                $changes[$order] = ChangeSet::orderedOnto($touching[0], $change->after, [...$own->changes, ...$draft->changes]);
+            } else {
+                $left[] = $change;
+            }
+        }
+        usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $own->record()) <=> ($b->page !== $own->record()));
+
+        return [array_map(static fn (FieldChange $change): FieldChange => str_ends_with($change->field, '/$order') ? ChangeSet::orderedOnto($change, $change->before, $changes) : $change, $changes), $left];
+    }
+
+    /** Whether two changes are of one value, or one is of what the other lies in. */
+    private function touch(FieldChange $a, FieldChange $b): bool
+    {
+        return $a->page === $b->page && (
+            self::isAt($a, $b)
+            || ($a->field === $b->field && ($a->lang ?? $this->schema->sourceLanguage()) === ($b->lang ?? $this->schema->sourceLanguage()))
+            || str_starts_with($a->field, "$b->field/")
+            || str_starts_with($b->field, "$a->field/")
+            || $a->field === '$media' || $b->field === '$media'
+        );
+    }
+
+    private static function isAt(FieldChange $a, FieldChange $b): bool
+    {
+        return [$a->page, $a->field, $a->lang] === [$b->page, $b->field, $b->lang];
+    }
+
+    /** Whether $set deletes the Page or file it is on, which is one thing with everything else in it. */
+    private function deletesItsRecord(ChangeSet $set): bool
+    {
+        return array_filter($set->changes, static fn (FieldChange $change): bool => $change->page === $set->record() && $change->after === null && in_array($change->field, ['$page', '$path', '$media'], true)) !== [];
+    }
+
+    private static function addsOrRemoves(ChangeSet $set, FieldChange $order): bool
+    {
+        $stack = preg_quote(substr($order->field, 0, -strlen('$order')), '~');
+
+        return array_filter($set->changes, static fn (FieldChange $change): bool => $change->page === $order->page && preg_match("~\A{$stack}se_[^/]+\z~", $change->field) === 1) !== [];
+    }
+
+    /**
+     * Whether the two together break no rule that neither breaks alone, such as an end before its start.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function isSound(array $changes, ChangeSet $own, ChangeSet $draft): bool
+    {
+        return array_diff($this->problems($changes), $this->problems($own->changes), $this->problems($draft->changes)) === [];
+    }
+
+    /**
+     * @param list<FieldChange> $changes
+     * @return list<string>
+     */
+    private function problems(array $changes): array
+    {
+        try {
+            return array_map(static fn (array $problem): string => Json::encode($problem), $this->publish->problemsOf($changes));
+        } catch (ContentError $e) {
+            return [$e->getMessage()];
+        }
+    }
+
+    /**
+     * @param list<FieldChange> $changes
+     * @return list<array<string, mixed>>
+     */
+    private static function json(array $changes): array
+    {
+        return array_map(static fn (FieldChange $change): array => $change->toJson(), $changes);
+    }
+
+    private function write(ChangeSet $set): void
+    {
+        $this->files->replace("$this->pending/$set->id.json", $set->toJson());
+    }
+}

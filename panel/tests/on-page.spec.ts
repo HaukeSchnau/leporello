@@ -68,7 +68,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.type("Frisches ")
       await expect(shows(page, `${HERO}/titel`)).toHaveText("Frisches Brot vom Hafen")
       expect(await input(page, "Überschrift (Pflichtfeld)").inputValue(), "The card shows it at once.").toBe("Frisches Brot vom Hafen")
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
 
       // Another text: the Field of a list's item, in another Section.
       await shows(page, `${ZEITEN}/zeiten/it_01JFQA0Z1T0000000000000000/tage`).click()

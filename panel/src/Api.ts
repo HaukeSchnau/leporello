@@ -145,7 +145,7 @@ const PageSummary = Schema.Struct({
 })
 export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
 
-/** A draft of the editor's that no one saved for 90 days, which the server discarded. */
+/** A draft of the editor's that ended without them: no one saved it for 90 days, or a colleague took it over. */
 const Discarded = Schema.Struct({
   id: Schema.String,
   page: Schema.NullOr(Schema.String),
@@ -153,6 +153,8 @@ const Discarded = Schema.Struct({
   changes: Schema.Number,
   updatedAt: Schema.NullOr(Schema.String),
   discardedAt: Schema.NullOr(Schema.String),
+  /** The colleague who took it over, or null when it lay too long. */
+  by: Schema.NullOr(Schema.String),
 })
 export interface Discarded extends Schema.Schema.Type<typeof Discarded> {}
 
@@ -160,6 +162,7 @@ export interface Discarded extends Schema.Schema.Type<typeof Discarded> {}
 export const SITE = "pg_0000000000000000000000S1TE"
 
 const TeamDraft = Schema.Struct({
+  id: Schema.String,
   /** The Page, the media file or the Site Fields it changes. */
   record: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -167,12 +170,24 @@ const TeamDraft = Schema.Struct({
   by: Schema.String,
   mine: Schema.Boolean,
   changes: Schema.Number,
+  /** What it would change, a line each, in the words of the history. */
+  what: Schema.Array(Schema.String),
   days: Schema.NullOr(Schema.Number),
-  /** The Template of the Page it creates, which only its author can open. */
+  /** When it was begun, and when it was saved last. */
+  since: Schema.NullOr(Schema.String),
+  at: Schema.NullOr(Schema.String),
+  /** Whether it was saved a moment ago, so its author is at it now. */
+  writing: Schema.Boolean,
+  /** The Template of the Page it creates. */
   created: Schema.optionalKey(Schema.String),
+  /** The file it puts in place of the one online, and where to look at it. */
+  file: Schema.optionalKey(Schema.Struct({ url: Schema.String, type: Schema.String })),
 })
 /** A draft of anyone on the team, as everyone sees it. */
 export interface TeamDraft extends Schema.Schema.Type<typeof TeamDraft> {}
+
+/** What stands beside the editor's own draft of a record: which state of it is live, and what colleagues have open on it. */
+const Beside = { live: Schema.NullOr(Schema.String), others: Schema.Array(TeamDraft) }
 
 const Pages = Schema.Struct({
   pages: Schema.Array(PageSummary),
@@ -204,6 +219,7 @@ const Page = Schema.Struct({
   created: Schema.optionalKey(Schema.Boolean),
   /** What the Status of a Page that is offline was before. */
   cameFrom: Schema.optionalKey(Schema.String),
+  ...Beside,
 })
 export interface Page extends Schema.Schema.Type<typeof Page> {}
 
@@ -214,8 +230,8 @@ export class Unauthorized extends Data.TaggedError("Api.Unauthorized")<{
   readonly ranOut: boolean
 }> {}
 
-/** Another tab saved the editing Change set since this one last saw it. */
-export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: ChangeSet | null }> {}
+/** Another tab saved the editing Change set since this one last saw it, or the colleague `takenBy` took it over. */
+export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: ChangeSet | null; readonly takenBy: string | null }> {}
 
 /** A colleague changed the same Fields since: Publish found the editing set conflicted, or "Rückgängig" did. */
 export class Conflicted extends Data.TaggedError("Api.Conflicted")<{ readonly changeSet: ChangeSet | null; readonly revert: Revert | null }> {}
@@ -333,7 +349,7 @@ const sendFile = (route: string, options: FileToSend) =>
   })
 
 const ErrorBody = Schema.Struct({ error: Schema.String })
-const StaleBody = Schema.Struct({ code: Schema.Literal("stale"), changeSet: Schema.NullOr(ChangeSet) })
+const StaleBody = Schema.Struct({ code: Schema.Literal("stale"), changeSet: Schema.NullOr(ChangeSet), takenBy: Schema.optionalKey(Schema.String) })
 const ConflictedBody = Schema.Struct({
   code: Schema.Literal("conflicted"),
   changeSet: Schema.optionalKey(Schema.NullOr(ChangeSet)),
@@ -373,7 +389,7 @@ export const decode =
   <S extends Schema.Decoder<unknown>>(schema: S) =>
   (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Conflicted | Invalid | Refused> => {
     if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message, ranOut: Schema.is(RanOutBody)(answer.body) }))
-    if (answer.status === 409 && Schema.is(StaleBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet }))
+    if (answer.status === 409 && Schema.is(StaleBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet, takenBy: answer.body.takenBy ?? null }))
     if (answer.status === 409 && Schema.is(ConflictedBody)(answer.body))
       return Effect.fail(new Conflicted({ changeSet: answer.body.changeSet ?? null, revert: answer.body.revert ?? null }))
     if (answer.status === 422 && Schema.is(InvalidBody)(answer.body)) return Effect.fail(new Invalid({ problems: answer.body.problems }))
@@ -634,6 +650,7 @@ const MediaDetail = Schema.Struct({
   versions: Schema.Array(StoredVersionOf),
   changeSet: Schema.NullOr(ChangeSet),
   revert: Schema.NullOr(Revert),
+  ...Beside,
 })
 /** One file as the library edits it. */
 export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
@@ -710,24 +727,42 @@ export const doctor = send("GET", "doctor").pipe(Effect.flatMap((answer) => (ans
 export const runDoctor = (csrf: string) => send("POST", "doctor", { csrf }).pipe(Effect.flatMap(decode(Doctor)))
 
 const HistoryEntry = Schema.Struct({
+  seq: Schema.Number,
   /** The Page or media file, or null for an entry about several. */
   record: Schema.NullOr(Schema.String),
   title: Schema.String,
   who: Who,
   at: Schema.String,
-  what: Schema.String,
+  /** A line for each change. */
+  what: Schema.Array(Schema.String),
+  /** An Assistant made it, and the person took it. */
+  helped: Schema.optionalKey(Schema.Boolean),
   /** Nothing opens the record any more. */
   deleted: Schema.optionalKey(Schema.Boolean),
 })
 /** What someone changed on the live Site. */
 export interface HistoryEntry extends Schema.Schema.Type<typeof HistoryEntry> {}
 
-/** Who changed what last, across the Site, the newest first. */
-export const history = (limit: number) =>
-  send("GET", `history?limit=${limit}`).pipe(
-    Effect.flatMap(decode(Schema.Struct({ history: Schema.Array(HistoryEntry) }))),
-    Effect.map((answer) => answer.history),
-  )
+const History = Schema.Struct({
+  history: Schema.Array(HistoryEntry),
+  more: Schema.Boolean,
+  /** Everyone the history names, by name. */
+  people: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+})
+export interface History extends Schema.Schema.Type<typeof History> {}
+
+/** Who changed what last, across the Site or on one record, the newest first. `once` gives each record and person one entry. */
+export const history = (options: { readonly limit: number; readonly once?: boolean; readonly before?: number | undefined; readonly who?: string | null; readonly record?: string | null }) =>
+  send(
+    "GET",
+    `history?${new URLSearchParams({
+      limit: String(options.limit),
+      ...(options.once === true ? { once: "1" } : {}),
+      ...(options.before === undefined ? {} : { before: String(options.before) }),
+      ...(options.who == null ? {} : { who: options.who }),
+      ...(options.record == null ? {} : { record: options.record }),
+    })}`,
+  ).pipe(Effect.flatMap(decode(History)))
 
 const Warning = Schema.Struct({ code: Schema.String, message: Schema.String })
 /** What the host or the Site's scheduled changes need someone to look at, worded for a person. */
@@ -767,16 +802,40 @@ export const revokePreviewLink = (options: { readonly csrf: string; readonly pag
     Effect.map((answer) => answer.links),
   )
 
-const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet), translations: Schema.optionalKey(TranslationStates), status: Schema.optionalKey(Schema.String) })
+const ChangeSetBody = Schema.Struct({
+  changeSet: Schema.NullOr(ChangeSet),
+  translations: Schema.optionalKey(TranslationStates),
+  status: Schema.optionalKey(Schema.String),
+  ...Beside,
+  /** Who published on the record since the state the panel shows. */
+  published: Schema.optionalKey(Schema.String),
+  /** The colleague who took over the draft the panel shows. */
+  takenBy: Schema.optionalKey(Schema.String),
+})
 /** The editing set as the server holds it, and for a Page what is left to translate and, once it is live, its Status there. */
 export interface Saved extends Schema.Schema.Type<typeof ChangeSetBody> {}
 
 /** Where a record's editing set lives: a Page's under pages/, a media file's under media/. A Proposal's own routes sit under proposals/. */
 const at = (record: string) => (record.startsWith("md_") ? `media/${record}` : record.startsWith("cs_") ? `proposals/${record}` : `pages/${record}`)
 
-/** The editor's editing Change set alone, to see which of its Fields moved on the live Site. */
-export const changeSet = (page: string) =>
-  send("GET", `${at(page)}/change-set`).pipe(Effect.flatMap(decode(ChangeSetBody)))
+/** The editor's editing Change set alone, to see what became of it, of the live record and of colleagues' drafts since the state `shown`. */
+export const changeSet = (page: string, shown: { readonly live: string | null; readonly draft: string | null }) =>
+  send("GET", `${at(page)}/change-set?${new URLSearchParams({ ...(shown.live === null ? {} : { live: shown.live }), ...(shown.draft === null ? {} : { seen: shown.draft }) })}`).pipe(Effect.flatMap(decode(ChangeSetBody)))
+
+const Taken = Schema.Struct({
+  record: Schema.String,
+  by: Schema.String,
+  /** What both had changed, a line each. That stays the colleague's draft. */
+  left: Schema.Array(Schema.String),
+})
+/** What came of taking a colleague's draft over. */
+export interface Taken extends Schema.Schema.Type<typeof Taken> {}
+
+/** Makes the colleague's draft `id` the person's own. */
+export const takeDraft = (options: { readonly csrf: string; readonly id: string }) => send("POST", `drafts/${options.id}/take`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Taken)))
+
+/** Where the Site renders the Page of the draft `id`: with the draft applied, or as visitors see it. */
+export const draftUrl = (id: string, as: "preview" | "online", lang: string | null) => `/panel/api/drafts/${id}/${as}${lang === null ? "" : `?lang=${lang}`}`
 
 /**
  * Saves the whole editing Change set. An empty one deletes it, and the answer's changeSet is null.
@@ -1063,7 +1122,20 @@ export const revokeAssistantToken = (options: { readonly csrf: string; readonly 
     Effect.map((answer) => answer.token),
   )
 
-const VersionEntry = Schema.Struct({ seq: Schema.Number, who: Schema.NullOr(Who), at: Schema.NullOr(Schema.String), what: Schema.String })
+const VersionEntry = Schema.Struct({
+  seq: Schema.Number,
+  /** The Change set, which undoing names. */
+  id: Schema.NullOr(Schema.String),
+  who: Schema.NullOr(Who),
+  at: Schema.NullOr(Schema.String),
+  /** A line for each change. */
+  what: Schema.Array(Schema.String),
+  helped: Schema.optionalKey(Schema.Boolean),
+  /** Whether this change alone can be undone, or was. Without it, it can't. */
+  undo: Schema.optionalKey(Schema.Literals(["can", "done"])),
+  /** It undid an earlier change itself. */
+  undoes: Schema.optionalKey(Schema.Boolean),
+})
 /** A version of a record: who made it, when, and what they changed. The oldest may have nobody and no time, when the record was there before its history. */
 export interface VersionEntry extends Schema.Schema.Type<typeof VersionEntry> {}
 
@@ -1072,7 +1144,10 @@ const Versions = Schema.Struct({ versions: Schema.Array(VersionEntry), more: Sch
 /** The versions of a Page or file, the newest first, 30 at a time: those before the entry `before`. */
 export const versions = (record: string, before?: number) => send("GET", `${at(record)}/history${before === undefined ? "" : `?before=${before}`}`).pipe(Effect.flatMap(decode(Versions)))
 
+/** What bringing it back would change online, a line each. */
+const what = Schema.Array(Schema.String)
 const PageVersion = Schema.Struct({
+  what,
   page: Page.fields.page,
   /** What it mentions that is deleted by now, and whether that lies in the trash. */
   gone: Schema.Array(Schema.Struct({ record: Schema.String, title: Schema.NullOr(Schema.String), trash: Schema.Boolean })),
@@ -1081,6 +1156,7 @@ const PageVersion = Schema.Struct({
   status: Schema.Boolean,
 })
 const FileVersion = Schema.Struct({
+  what,
   record: MediaRecord,
   /** Whether its bytes are still there. */
   kept: Schema.Boolean,

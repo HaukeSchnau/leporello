@@ -166,7 +166,7 @@ for (const width of [1440, 390]) {
       await page.clock.pauseAt(Date.now() + 60_000)
       await titel(page).fill("Brotbackkurs am Hafen")
 
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
       await expect(status(page)).toContainText("Wird gespeichert …")
       expect(await draftTitle(page)).toBeUndefined()
 

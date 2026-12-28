@@ -39,7 +39,7 @@ for (const width of [1440, 390]) {
       await expect(form(page).getByLabel("Liegt unter")).toHaveCount(0)
       await expect(page.getByRole("button", { name: "Seite löschen" })).toHaveCount(0)
       await phone(page).fill("+49 4651 111111")
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
       await expect(preview(page).locator("footer")).toContainText("+49 4651 111111")
       await expect(preview(page).getByRole("heading", { level: 1 })).toBeVisible()
       await shot(page, "site-draft", width)
@@ -50,7 +50,7 @@ for (const width of [1440, 390]) {
 
       await page.getByRole("button", { name: "Rückgängig" }).click()
       const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
-      await expect(asks).toContainText("Du hast „Name und Kontakt“ heute um")
+      await expect(asks).toContainText("Du hast „Name und Kontakt“ heute, ")
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       await expect(status(page)).toContainText("Rückgängig gemacht. Alle Seiten sind wieder wie vorher.")
       expect(await (await page.request.get(`${site.url}/termine/`)).text()).toContain("+49 4651 000000")

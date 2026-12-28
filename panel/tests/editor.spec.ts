@@ -14,7 +14,7 @@ const HOFFEST = "pg_01MAEM9P07YGBKZN6527ZPZJY1"
 
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const act = (page: Page, name: string) => page.locator(".bar").getByRole("button", { name, exact: true })
+const act = (page: Page, name: string | RegExp) => page.locator(".bar").getByRole("button", { name, exact: true })
 const canvas = (page: Page) => page.frameLocator("iframe")
 const title = (page: Page) => card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 
@@ -241,23 +241,23 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
       await title(page).fill("Hoffest im Regen")
-      await expect(status(page)).toContainText("Online. 1 Änderung wartet")
+      await expect(status(page)).toContainText(/Online ist noch der bisherige Stand\s*Gespeichert: 1 Änderung/)
       await expect(status(page)).toContainText("Gespeichert")
       await page.reload()
       await expect(act(page, "Schritt zurück")).toBeDisabled()
 
       // What the server never took comes back too.
       await card(page).getByLabel("Beginn (Pflichtfeld)").fill("")
-      await act(page, "Entwurf verwerfen").click()
-      const asks = page.getByRole("dialog", { name: "Entwurf verwerfen?" })
+      await act(page, "Änderungen verwerfen").click()
+      const asks = page.getByRole("dialog", { name: "Änderungen verwerfen?" })
       await expect(asks).toContainText("Online bleibt alles so, wie es ist.")
       await shot(page, "discard")
       await asks.getByRole("button", { name: "Verwerfen", exact: true }).click()
       await expect(status(page)).toHaveText("Online")
       await expect(title(page)).toHaveValue("Hoffest zum Frühlingsanfang")
-      await expect(act(page, "Entwurf verwerfen")).toHaveCount(0)
+      await expect(act(page, /verwerfen$/)).toHaveCount(0)
 
-      await page.getByRole("status").filter({ hasText: "Der Entwurf ist verworfen." }).getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("status").filter({ hasText: "Deine Änderungen sind verworfen." }).getByRole("button", { name: "Rückgängig" }).click()
       await expect(title(page)).toHaveValue("Hoffest im Regen")
       await expect(card(page).getByLabel("Beginn (Pflichtfeld)")).toHaveValue("")
     })

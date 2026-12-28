@@ -30,6 +30,12 @@ trait Options
         return array_keys($this->options);
     }
 
+    /** What the panel calls the option, or null for one the Field doesn't offer. */
+    public function labelOf(string $value): ?string
+    {
+        return $this->options[$value] ?? null;
+    }
+
     /** @return list<array{value: string, label: string}> */
     private function optionsDump(): array
     {

@@ -54,7 +54,7 @@ for (const width of [1440, 390]) {
       await expect(visitor.getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs am Hafen")
     })
 
-    test("a new Page offers no link until it is online, and Rückgängig says it goes away again", async ({ page, site }) => {
+    test("a new Page offers no link until it is online, and goes off the website again without being lost", async ({ page, site }) => {
       await logIn(page, site)
       await newPage(page)
       await chooseKind(page, "Seite")
@@ -67,12 +67,11 @@ for (const width of [1440, 390]) {
       await expect(status(page).getByRole("link", { name: "Seite ansehen" })).toHaveAttribute("href", "/osterbacken/")
       await expect(website(page)).toHaveAttribute("href", "/osterbacken/")
 
-      await page.getByRole("button", { name: "Rückgängig" }).click()
-      const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
-      await expect(asks).toContainText("verschwindet die neue Seite von der Website")
-      await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      await expect(page.getByText("Rückgängig gemacht. Die neue Seite ist nicht mehr auf der Website.")).toBeVisible()
-      expect((await fetch(`${site.url}/osterbacken/`)).status).toBe(410)
+      await page.locator(".bar").getByRole("button", { name: "Von der Website nehmen" }).click()
+      await page.getByRole("button", { name: "Jetzt von der Website nehmen" }).click()
+      await expect(status(page)).toContainText("Nicht mehr online. Besucher sehen die Seite nicht.")
+      await expect(page.getByRole("textbox", { name: "Titel (Pflichtfeld)" })).toHaveValue("Osterbacken")
+      expect((await fetch(`${site.url}/osterbacken/`)).status, "It is offline, not deleted.").toBe(404)
     })
   })
 }

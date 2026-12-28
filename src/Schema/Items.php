@@ -40,6 +40,12 @@ final class Items extends Field
         return $this->fields->hidden($values);
     }
 
+    /** @return list<Field> of an item, in declared order */
+    public function allFields(): array
+    {
+        return $this->fields->all();
+    }
+
     public function field(string $name): ?Field
     {
         return $this->fields->get($name);

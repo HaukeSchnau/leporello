@@ -105,7 +105,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       await openSettings(page)
       await address(page).fill("brotkurs")
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
       await publish(page)
 
       expect(await visit(page, site, "/termine/brotbackkurs/")).toMatchObject({ status: 301, location: "/termine/brotkurs/" })
@@ -155,7 +155,7 @@ for (const width of [1440, 390]) {
       await expect(problem(page, "Unter dieser Adresse liegt schon eine Seite.")).toBeVisible()
       await address(page).fill("kontakt")
       await english(page).fill("contact")
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
       await publish(page)
       expect((await visit(page, site, "/en/contact/")).status).toBe(200)
 

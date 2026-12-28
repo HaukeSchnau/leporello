@@ -54,7 +54,7 @@ const kurs = async (site: Site) => JSON.parse(await site.read("content/termine/b
 const inhalt = async (site: Site): Promise<ReadonlyArray<{ readonly id: string; readonly fields: Readonly<Record<string, unknown>> }>> => JSON.parse(await site.read("content/backstube/page.json")).fields.inhalt
 const logEntry = async (site: Site, seq: number) => JSON.parse(await site.read(`content/.changes/log/0000/${String(seq).padStart(8, "0")}.json`))
 
-const ueberschrift = "Abschnitt 1: Titelbild, Überschrift"
+const ueberschrift = /^Überschrift im Abschnitt „/
 
 const openSection = async (page: Page, position: number) => {
   await page.getByRole("button", { name: new RegExp(`^Abschnitt ${position}:`) }).first().click()

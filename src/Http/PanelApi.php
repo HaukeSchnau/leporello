@@ -210,6 +210,14 @@ final readonly class PanelApi
                 ? $read(static fn (Account $account): array => $proposals->read($account, array_slice($parts, 1)))
                 : $write(static fn (Account $account): array => $proposals->write($request, array_slice($parts, 1), self::author($account)));
         }
+        if ($parts[0] === 'drafts') {
+            $drafts = new DraftsApi($this->site);
+            $takes = $request->method === 'POST' && array_slice($parts, 2) === ['take'];
+
+            return $request->method === 'GET' || !$takes
+                ? $read(static fn (Account $account): array => $request->method === 'GET' ? $drafts->read($request, $account, array_slice($parts, 1)) : self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']))
+                : $write(fn (Account $account): array => $drafts->take($account, $parts[1], $this->bring(...)));
+        }
         // The routes that finish a login, which a session reaches before it is done.
         $any = [Stage::Full, Stage::SecondFactor, Stage::Enrol];
         $enrolling = [Stage::Full, Stage::Enrol];
@@ -311,27 +319,27 @@ final readonly class PanelApi
             ['POST', 'media/lost'] => $write(fn (Account $account): array => $this->forgetLost($request, $account)),
             ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
             ['POST', 'media/deletion'] => $write(function (Account $account) use ($request): array {
-                $this->bring($account, (string) $request->body);
+                $this->bring(self::author($account), (string) $request->body);
 
                 return (new FilesApi($this->site, self::author($account)))->delete($request);
             }),
             ['POST', 'media/details'] => $write(function (Account $account) use ($request): array {
-                $this->bring($account, (string) $request->body);
+                $this->bring(self::author($account), (string) $request->body);
 
                 return (new FilesApi($this->site, self::author($account)))->describe($request);
             }),
             ['POST', 'pages/{page}/version'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => (new FilesApi($this->site, self::author($account)))->bringBack($request, $media)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
             ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $account, $media)),
-            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($request, $account, (string) $page)),
+            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => (new DraftsApi($this->site))->preview($request, $account, self::author($account), (string) $page)),
             ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
             ['POST', 'pages/{page}/preview-links'] => $write(fn (Account $account): array => $this->createPreviewLink($account, (string) $page)),
             ['DELETE', 'pages/{page}/preview-links/{link}'] => $write(fn (Account $account): array => $this->revokePreviewLink($account, (string) $page, (string) $previewLink)),
-            ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
+            ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($request, $account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/schedule'] => $write(function (Account $account) use ($request, $page): array {
-                $this->bring($account, (string) $this->editingSets()->of(self::author($account), (string) $page)?->toJson());
+                $this->bring(self::author($account), (string) $this->editingSets()->of(self::author($account), (string) $page)?->toJson());
 
                 return (new ScheduleApi($this->site))->schedule($request, $account, (string) $page);
             }),
@@ -956,7 +964,7 @@ final readonly class PanelApi
      * The live Pages, and among them the Pages the editor creates, which are not live yet, in order:
      * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
      * editor's draft of it if there is one, and one of an Area what its list shows. The editor's drafts that
-     * were discarded lately come along, so the panel tells them, and so do everyone's drafts (teamDrafts()).
+     * were discarded or taken over lately come along, so the panel tells them, and so do everyone's drafts (DraftsApi).
      * `today` is the day on the Site's clock, which tells what is still to come.
      *
      * @return array{int, string, array<string, string>}
@@ -1011,40 +1019,17 @@ final readonly class PanelApi
             'changes' => count($sets->shown($set)),
             'updatedAt' => $set->updatedAt(),
             'discardedAt' => $set->rejectedAt(),
+            // Who took it over, when it didn't just lie too long.
+            'by' => $set->wasTaken() ? People::of($this->site)->who((string) $set->rejectedBy())['name'] : null,
         ], $sets->discarded(self::author($account)));
 
         return self::json(200, [
             'pages' => $list,
             'site' => $siteFields,
             'discarded' => $discarded,
-            'drafts' => $this->teamDrafts($account, $sets),
+            'drafts' => (new DraftsApi($this->site))->all($account),
             'today' => $this->site->now()->format('Y-m-d'),
         ]);
-    }
-
-    /**
-     * Everyone's drafts, the one saved last first: of which Page, media file or the Site Fields, and whose. A
-     * Page that a draft creates is in no list but its author's, so it brings its Template along.
-     *
-     * @return list<array{record: string, title: ?string, by: string, mine: bool, changes: int, days: ?int, created?: string}>
-     */
-    private function teamDrafts(Account $account, EditingChangeSets $sets): array
-    {
-        $people = People::of($this->site);
-
-        return array_map(static function (ChangeSet $set) use ($account, $people, $sets): array {
-            $record = $set->changes[0]->page;
-            $new = EditingChangeSets::newPage($set, $record);
-
-            return [
-                'record' => $record,
-                'title' => $sets->titleOf($set),
-                'by' => $people->who($set->author)['name'],
-                'mine' => $set->author === self::author($account),
-                'changes' => count($sets->shown($set)),
-                'days' => EditingChangeSets::days($set->updatedAt()),
-            ] + ($new === null ? [] : ['created' => $new[1]->template]);
-        }, $sets->allDrafts());
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -1058,6 +1043,7 @@ final readonly class PanelApi
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             ...$this->translations($sets, $account, $id),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+            ...$this->beside($account, $id),
         ];
         $path = $pages->pathOf($id);
         if ($path !== null) {
@@ -1085,43 +1071,6 @@ final readonly class PanelApi
         $page = Ids::isMedia($record) ? null : $sets->preview(self::author($account), $record);
 
         return $page === null ? [] : ['translations' => (object) array_map(static fn (array $states): \stdClass => (object) $states, $sets->translationStates($page))];
-    }
-
-    /**
-     * The Page as the editor's editing set would publish it, rendered by the Site's own Renderer, with
-     * each Section tagged by its path. The panel shows it in a frame of its own and never runs its scripts.
-     * `?lang=en` renders it in a language the Site translates into. A value without a Translation shows
-     * the source language there, as on the live Site, even on a Page that has no Translation yet.
-     *
-     * @return array{int, string, array<string, string>}
-     */
-    private function preview(Request $request, Account $account, string $id): array
-    {
-        parse_str($request->query, $query);
-        $lang = $query['lang'] ?? null;
-        if ($lang !== null && !in_array($lang, $this->site->schema()->translationLanguages(), true)) {
-            return self::json(400, ['error' => 'In diese Sprache wird die Website nicht übersetzt.']);
-        }
-        $sets = $this->editingSets();
-        $page = $sets->preview(self::author($account), $id);
-        $changes = $sets->of(self::author($account), $id)->changes ?? [];
-        $arriving = $sets->arriving(self::author($account));
-        if ($page === null) {
-            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
-        }
-        $headers = self::PREVIEW_HEADERS;
-        try {
-            $publish = Publish::of($this->site, $this->site->schema());
-            $library = $publish->media()->library([...$changes, ...$arriving])->forPanel();
-            // A new Page has its place among the others, with a way to it, as it will once it is live.
-            $isNew = $this->livePages()->pathOf($id) === null;
-            $tree = $isNew ? UrlTree::of($this->site, $publish->previewAll(UrlState::pagesIn($this->site->content, $this->site->schema()->translationLanguages()), $changes), [$id]) : null;
-
-            return [200, (new Renderer($this->site, $tree, $library))->preview($page, $lang), $headers];
-        } catch (\Throwable $e) {
-            // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
-            return self::noPreview($e, $account, $this->site, 'Die Seite ist gespeichert, es geht nichts verloren.', $headers);
-        }
     }
 
     /**
@@ -1167,7 +1116,7 @@ final readonly class PanelApi
         if ($set === null) {
             return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
         }
-        $this->bring($account, $set->toJson());
+        $this->bring(self::author($account), $set->toJson());
         [$token, $link] = PreviewLinks::of($this->site)->create($set, self::author($account));
 
         return self::json(201, ['link' => $link->toJson() + ['url' => $this->site->config()->origin() . Preview::PREFIX . $token]]);
@@ -1265,7 +1214,7 @@ final readonly class PanelApi
      */
     private function mediaFile(Account $account, string $id): array
     {
-        $this->bring($account, $id);
+        $this->bring(self::author($account), $id);
         $library = Library::of($this->site)->forPanel();
         $file = $library->get($id);
         if ($file === null) {
@@ -1291,6 +1240,7 @@ final readonly class PanelApi
             'versions' => array_map(static fn (array $entry): array => $entry + $library->forPanel()->urls($id, $entry['version']), (new FilesApi($this->site, self::author($account)))->versions($id)),
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+            ...$this->beside($account, $id),
         ]);
     }
 
@@ -1336,7 +1286,7 @@ final readonly class PanelApi
      */
     private function newVersion(Request $request, Account $account, string $id): array
     {
-        $this->bring($account, $id);
+        $this->bring(self::author($account), $id);
         $library = Library::of($this->site)->forPanel();
         $current = $library->get($id)?->file();
         if ($current === null) {
@@ -1465,7 +1415,7 @@ final readonly class PanelApi
             $isAlone = $answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key);
             // The same file may wait from an upload before, and this one asks for it online.
             if ($isAlone || (!$waits && $answer['result'] === 'known' && in_array($file->id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true))) {
-                $this->publishWaiting($account);
+                $this->publishWaiting(self::author($account));
             }
 
             return $this->imported($file, $answer);
@@ -1511,7 +1461,7 @@ final readonly class PanelApi
         // One that is being resized right now goes along.
         fclose($this->turn());
 
-        return $this->publishWaiting($account);
+        return $this->publishWaiting(self::author($account));
     }
 
     /**
@@ -1520,9 +1470,9 @@ final readonly class PanelApi
      *
      * @return array{int, string, array<string, string>}
      */
-    private function publishWaiting(Account $account): array
+    private function publishWaiting(string $author): array
     {
-        [$id, $lost] = $this->editingSets()->partArriving(self::author($account));
+        [$id, $lost] = $this->editingSets()->partArriving($author);
         $answer = $id === null ? ['result' => 'nothing'] : Publish::of($this->site, $this->site->schema())($id);
 
         return in_array($answer['result'], ['nothing', 'live', 'already'], true) ? self::json(200, $answer + ['lost' => $lost]) : self::published($answer);
@@ -1562,12 +1512,12 @@ final readonly class PanelApi
     }
 
     /** Puts the files online that still wait for the rest when one is in $text: IDs, or a Change set that is about to go live. */
-    private function bring(Account $account, string $text): void
+    private function bring(string $author, string $text): void
     {
-        foreach ($this->editingSets()->arriving(self::author($account)) as $change) {
+        foreach ($this->editingSets()->arriving($author) as $change) {
             if (str_contains($text, $change->page)) {
                 fclose($this->turn());
-                $this->publishWaiting($account);
+                $this->publishWaiting($author);
 
                 return;
             }
@@ -1638,15 +1588,54 @@ final readonly class PanelApi
 
     /**
      * The editor's editing Change set for the Page alone, so the panel re-checks which of its Fields
-     * moved on the live Site without loading the Page again.
+     * moved on the live Site without loading the Page again. `?live=` names the live state the panel shows, and
+     * `published` says who put another one online since. `?seen=` names the set it shows, and `takenBy` who took that over.
      *
      * @return array{int, string, array<string, string>}
      */
-    private function editingSet(Account $account, string $page): array
+    private function editingSet(Request $request, Account $account, string $page): array
     {
+        parse_str($request->query, $query);
         $sets = $this->editingSets();
+        $set = $sets->of(self::author($account), $page);
+        $beside = $this->beside($account, $page);
+        $isOther = is_string($query['live'] ?? null) && $beside['live'] !== null && $beside['live'] !== $query['live'];
+        // Every open tab asks this now and then. One that shows what is live and has no draft knows the rest already.
+        $isKnown = $set === null && !$isOther && isset($query['live']);
 
-        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))] + $this->translations($sets, $account, $page) + $this->liveStatus($page));
+        return self::json(200, ['changeSet' => $this->changeSet($sets, $set)] + ($isKnown ? [] : $this->translations($sets, $account, $page) + $this->liveStatus($page)) + $beside
+            + ($isOther ? ['published' => (new HistoryApi($this->site))->lastOn($page, 0) ?? 'Jemand'] : [])
+            + (is_string($query['seen'] ?? null) ? $this->takenBy($sets, $account, $query['seen']) : []));
+    }
+
+    /**
+     * What stands beside the editor's own draft of a record: which state of it is live, and what colleagues have open on it.
+     *
+     * @return array{live: ?string, others: list<array<string, mixed>>}
+     */
+    private function beside(Account $account, string $record): array
+    {
+        $drafts = new DraftsApi($this->site);
+
+        return ['live' => $drafts->live($record), 'others' => $drafts->besides($account, $record)];
+    }
+
+    /** @return array{takenBy?: string} the colleague who took the editor's draft $id over, by name */
+    private function takenBy(EditingChangeSets $sets, Account $account, ?string $id): array
+    {
+        $by = $sets->takenBy(self::author($account), $id);
+
+        return $by === null ? [] : ['takenBy' => People::of($this->site)->who($by)['name']];
+    }
+
+    /**
+     * The answer to a tab whose draft is another one by now, since another tab saved it or a colleague took it over.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function stale(EditingChangeSets $sets, Account $account, ?string $seen, ?ChangeSet $now): array
+    {
+        return self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $now)] + $this->takenBy($sets, $account, $seen));
     }
 
     /** @return array{status?: string} who sees the Page now; nothing for a media file or a Page that isn't live */
@@ -1698,7 +1687,7 @@ final readonly class PanelApi
 
         return $answer['result'] === 'discarded'
             ? self::json(200, $answer)
-            : self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $answer['changeSet'])]);
+            : $this->stale($sets, $account, $seen[0], $answer['changeSet']);
     }
 
     /**
@@ -1752,13 +1741,13 @@ final readonly class PanelApi
             return self::json(404, ['error' => Ids::isMedia($page) ? 'Diese Datei gibt es nicht.' : 'Diese Seite gibt es nicht.']);
         }
         // The description of a photo is a change on it, so the photo goes online first.
-        $this->bring($account, implode(' ', array_column($edits, 'page')));
+        $this->bring(self::author($account), implode(' ', array_column($edits, 'page')));
         $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
 
         return match ($saved['result']) {
-            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page) + $this->liveStatus($page)),
+            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
             // The tab reloads from what the other tab saved.
-            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
+            'stale' => $this->stale($sets, $account, $seen[0], $saved['changeSet']),
             'invalid' => self::invalid($saved['problems']),
         };
     }
@@ -1825,7 +1814,7 @@ final readonly class PanelApi
         if ($set === null) {
             return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
         }
-        $stale = fn (): array => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]);
+        $stale = fn (): array => $this->stale($sets, $account, $seen[0], $sets->of(self::author($account), $page));
         if ($set->id !== $seen[0]) {
             return $stale();
         }
@@ -1834,7 +1823,7 @@ final readonly class PanelApi
             return self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
         }
 
-        $this->bring($account, $set->toJson());
+        $this->bring(self::author($account), $set->toJson());
         $answer = Publish::of($this->site, $this->site->schema())($set->id, $seen[1]);
 
         return match ($answer['result']) {
@@ -1866,9 +1855,9 @@ final readonly class PanelApi
         $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
 
         return match ($resolved['result']) {
-            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page)),
+            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
             'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
-            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale'] + $changeSet),
+            'stale' => $this->stale($sets, $account, $seen[0], $resolved['changeSet']),
         };
     }
 

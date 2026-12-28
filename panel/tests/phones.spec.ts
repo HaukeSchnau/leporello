@@ -98,7 +98,7 @@ test.describe("on a phone", () => {
     await expect(titel).toBeFocused()
     await titel.fill("Frisch vom Deich")
     await expect(shows(page, `${HERO}/titel`)).toHaveText("Frisch vom Deich")
-    await expect(status(page)).toContainText("1 Änderung wartet")
+    await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
     await expect(status(page)).toContainText("Gespeichert")
   })
 

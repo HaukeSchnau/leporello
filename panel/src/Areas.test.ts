@@ -8,7 +8,7 @@ const EVENTS: Areas.Area = { name: "termin", label: "Termine", start: "Neuer Ter
 const NOTHING: Areas.Waiting = { drafts: [], scheduled: [] }
 
 const page = (id: string, date: string | null, more: Partial<Api.PageSummary> = {}): Api.PageSummary => ({ id, path: `termine/${id}`, template: "termin", status: "listed", title: id, date, sections: [], urls: {}, translations: {}, ...more })
-const draft = (more: Partial<Api.TeamDraft>): Api.TeamDraft => ({ record: "x", title: "x", by: "Thomas", mine: false, changes: 1, days: 0, ...more })
+const draft = (more: Partial<Api.TeamDraft>): Api.TeamDraft => ({ id: "cs_x", record: "x", title: "x", by: "Thomas", mine: false, changes: 1, what: ["Titel: „a“ statt „b“"], days: 0, since: null, at: null, writing: false, ...more })
 
 describe("an Area's list", () => {
   it("has what is to come with the next one first, an event through its last day, and what is over with the last one first", () => {
@@ -27,9 +27,9 @@ describe("an Area's list", () => {
     expect(pages.map((entry) => Areas.stateOf(entry, waiting).text)).toEqual(["Entwurf", "Geändert, noch nicht online", "Entwurf von Thomas", "Geplant für 04.01.2027, 08:00 Uhr", "Online", "Nur mit Link", "Nicht online"])
   })
 
-  it("lists a colleague's new Page, which only they can open", () => {
+  it("lists a colleague's new Page, which opens as their draft", () => {
     const rows = Areas.rows(EVENTS, [page("a", TODAY)], { drafts: [draft({ record: "neu", title: "Hoffest", created: "termin" }), draft({ record: "andere", created: "seite" })], scheduled: [] })
-    expect(rows.map(({ title, href, state }) => [title, href, state.text])).toEqual([["Hoffest", null, "Entwurf von Thomas"], ["a", "#/seiten/a", "Online"]])
+    expect(rows.map(({ title, href, state }) => [title, href, state.text])).toEqual([["Hoffest", "#/seiten/neu", "Entwurf von Thomas"], ["a", "#/seiten/a", "Online"]])
     expect(Areas.narrowed(rows, { kind: "drafts" }, "").map((row) => row.title)).toEqual(["Hoffest"])
   })
 })

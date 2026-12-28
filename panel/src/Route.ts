@@ -9,13 +9,14 @@ export type Own = "name" | "password" | "factor"
 
 export type Route =
   | { readonly kind: "home" }
-  | { readonly kind: "page"; readonly id: string }
+  /** `seq` is the entry of its history to show it at. */
+  | { readonly kind: "page"; readonly id: string; readonly seq: number | null }
   /** The Pages of an Area, by its Template. */
   | { readonly kind: "area"; readonly name: string }
   | { readonly kind: "pages" }
   /** The media library, of one kind of file or whole. */
   | { readonly kind: "library"; readonly only: "image" | "pdf" | null }
-  | { readonly kind: "media"; readonly id: string }
+  | { readonly kind: "media"; readonly id: string; readonly seq: number | null }
   /** A new Page: of an Area's Template, under a folder, or as the person chooses. */
   | { readonly kind: "new"; readonly template: string | null; readonly under: string | null }
   | { readonly kind: "proposal"; readonly id: string }
@@ -30,25 +31,28 @@ export type Route =
   | { readonly kind: "scheduled" }
   | { readonly kind: "assistants" }
   | { readonly kind: "trash" }
+  /** The history of the whole Site. */
+  | { readonly kind: "history" }
 
-const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
+const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})(?:\/verlauf\/(\d{1,8}))?$/
 const area = /^#\/(bereich|neu)\/([a-z][a-z0-9-]*)$/
 const under = /^#\/seiten\/neu\/([a-z0-9]+(?:[/-][a-z0-9]+)*)$/
-const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
+const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})(?:\/verlauf\/(\d{1,8}))?$/
 // The server sends the review URL an Assistant hands out here (src/Http/PanelBundle.php).
 const proposal = /^#\/vorschlaege\/(cs_[0-9A-HJKMNP-TV-Z]{26})$/
 const welcome = /^#\/willkommen\/([A-Za-z0-9_-]{43})$/
 const reset = /^#\/neues-passwort\/([A-Za-z0-9_-]{43})$/
 
 export const parse = (hash: string): Route => {
-  const id = page.exec(hash)?.[1]
-  if (id !== undefined) return { kind: "page", id }
+  const seqOf = (seq: string | undefined) => (seq === undefined ? null : Number(seq))
+  const [, id, at] = page.exec(hash) ?? []
+  if (id !== undefined) return { kind: "page", id, seq: seqOf(at) }
   const [, list, name] = area.exec(hash) ?? []
   if (name !== undefined) return list === "neu" ? { kind: "new", template: name, under: null } : { kind: "area", name }
   const folder = under.exec(hash)?.[1]
   if (folder !== undefined) return { kind: "new", template: null, under: folder }
-  const file = media.exec(hash)?.[1]
-  if (file !== undefined) return { kind: "media", id: file }
+  const [, file, fileAt] = media.exec(hash) ?? []
+  if (file !== undefined) return { kind: "media", id: file, seq: seqOf(fileAt) }
   const proposed = proposal.exec(hash)?.[1]
   if (proposed !== undefined) return { kind: "proposal", id: proposed }
   const token = welcome.exec(hash)?.[1]
@@ -87,6 +91,8 @@ export const parse = (hash: string): Route => {
       return { kind: "scheduled" }
     case "#/anmeldung":
       return { kind: "access", open: "factor" }
+    case "#/verlauf":
+      return { kind: "history" }
     case "#/papierkorb":
       return { kind: "trash" }
     case "#/assistenten":

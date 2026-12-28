@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useState } from "react"
 import { Api } from "./Api.ts"
+import { Drafts } from "./Drafts.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { PlanButton } from "./Geplant.tsx"
@@ -10,7 +11,7 @@ import { Modal } from "./RichTextInput.tsx"
 import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
 import { useShowWhyNot } from "./Scroll.ts"
-import { labelAt } from "./Uebersetzung.tsx"
+import { labelAt, spokenAt } from "./Uebersetzung.tsx"
 import { useComing } from "./UploadList.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { VerlaufButton } from "./Verlauf.tsx"
@@ -19,6 +20,8 @@ import { SeeOnline } from "./Website.tsx"
 
 // What the bar says and offers while a record is open: whether visitors see it now, and the one button that
 // changes that (Online.ts).
+
+const counted = (count: number): string => `${count} ${count === 1 ? "Änderung" : "Änderungen"}`
 
 const SAVING = { saving: "Wird gespeichert …", failed: "Nicht gespeichert, neuer Versuch gleich", incomplete: "Noch nicht alles gespeichert", saved: "Gespeichert" } as const
 
@@ -33,6 +36,7 @@ const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, me
     case "offline":
       return "Nicht mehr online. Besucher sehen die Seite nicht."
     case "reverted":
+      if (outcome.earlier) return "Rückgängig gemacht. So ist es jetzt online."
       return `Rückgängig gemacht. ${media ? "Die Datei ist" : site ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`
   }
 }
@@ -58,7 +62,11 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const done = revert === null && (count === 0 || (outcome?.kind === "offline" && !canUndo)) ? outcome : null
   const [mark, says] = revert !== null ? ["conf", "Rückgängig wartet auf deine Entscheidung"] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
   const coming = useComing(useAtomValue(Editor.recordAtom))
+  // What is saved and what visitors see are two things, so the count stands with what is saved.
+  // A colleague's draft does not go along, which the person hears before they publish.
+  const others = [...new Set(useAtomValue(Drafts.besideAtom).map((draft) => draft.by))]
   const saved = coming !== null && (saving === "saved" || saving === "saving") ? coming : SAVING[saving]
+  const counts = coming === null && saving === "saved" && waiting > 0 && !editing.created
   const hasDraft = count > 0 || editing.created
 
   return (
@@ -67,7 +75,14 @@ export function Status({ controller, title, page, editing }: { readonly controll
         <i className="dot" aria-hidden="true" />
         <span>{says}</span>
         {done?.kind === "published" && !media && <SeeOnline page={page} />}
-        {(count > 0 || coming !== null) && <small>{days !== null && days > 0 && count > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
+        {(count > 0 || coming !== null) && (
+          <small>
+            {saved}
+            {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
+            {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
+            {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
+          </small>
+        )}
         {hasDraft && obstacle !== null && (
           <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
             „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
@@ -75,7 +90,10 @@ export function Status({ controller, title, page, editing }: { readonly controll
         )}
       </div>
       <div className="bar-acts">
-        {done?.kind === "published" ? (
+        {done?.kind === "published" && done.draft.created ? (
+          // A new Page goes off the Website and stays in the list: nothing anyone wrote is at stake.
+          <TakeOffline controller={controller} below={undefined} className="btn-sec" />
+        ) : done?.kind === "published" ? (
           <RevertButton published={done} title={title} controller={controller} />
         ) : done?.kind === "offline" ? (
           <button className="btn-sec" type="button" onClick={() => void controller.revert()}>
@@ -97,17 +115,19 @@ export function Status({ controller, title, page, editing }: { readonly controll
   )
 }
 
-/** "Entwurf verwerfen", wherever a draft is and however old it is, with one question. */
+/** Drops the draft, wherever one is and however old it is, with one question. */
 function Discard({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   const [asking, setAsking] = useState(false)
   const waiting = useAtomValue(Editor.countAtom)
+  // On a Page that is online, "Entwurf" sounded like the whole of it.
+  const what = editing.created ? "Entwurf verwerfen" : waiting === 1 ? "Änderung verwerfen" : "Änderungen verwerfen"
   return (
     <>
       <button className="btn-sec btn-names" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
-        Entwurf verwerfen
+        {what}
       </button>
       {asking && (
-        <Modal title="Entwurf verwerfen?" onClose={() => setAsking(false)}>
+        <Modal title={`${what}?`} onClose={() => setAsking(false)}>
           <p className="rg-p">
             {editing.created
               ? "Was du hier geschrieben hast, verschwindet. Online war es noch nicht."
@@ -135,7 +155,7 @@ function Discard({ editing, controller }: { readonly editing: Editor.Editing; re
 }
 
 /** "Von der Website nehmen": now, or at a time the person says next. */
-export function TakeOffline(props: { readonly controller: Editor.Controller; readonly below: string | undefined }) {
+export function TakeOffline(props: { readonly controller: Editor.Controller; readonly below: string | undefined; readonly className?: string }) {
   const { controller } = props
   const registry = useContext(RegistryContext)
   const waiting = useAtomValue(Editor.waitingAtom)
@@ -149,7 +169,7 @@ export function TakeOffline(props: { readonly controller: Editor.Controller; rea
   }
   return (
     <>
-      <button className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
+      <button className={props.className ?? "btn-sm"} type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
         Von der Website nehmen
       </button>
       {asking && (
@@ -184,8 +204,11 @@ export function TakeOffline(props: { readonly controller: Editor.Controller; rea
 const KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $status: Visibility.QUESTION, $file: "Fassung", $media: "Datei" }
 
 /** A Field's label in the Formular, with its language when it is a Translation. */
-export const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
-  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
+const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string, at = labelAt) =>
+  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
+
+/** What a conflict calls the place it is at. */
+export const conflictAt = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) => labelOf(editing, field, lang, page, spokenAt)
 
 /** The name of the place an obstacle is at, whose path carries its language. */
 const obstacleLabel = (editing: Editor.Editing, path: string) => {

@@ -268,7 +268,7 @@ final class PanelPreviewTest extends TestCase
         $policy = $this->get('/panel/')['headers']['content-security-policy'];
 
         $api = self::HOST . strrchr($this->address, ':') . '/panel/api';
-        self::assertStringContainsString("frame-src $api/pages/ $api/proposals/;", $policy);
+        self::assertStringContainsString("frame-src $api/pages/ $api/drafts/ $api/proposals/;", $policy);
     }
 
     public function testThePreviewNeedsASession(): void

@@ -191,7 +191,7 @@ for (const width of [1440, 390]) {
       await page.reload()
       await expect(photo).toHaveAccessibleName(/20 % von links, 10 % von oben/)
       await expect(page.getByText("gibt es so nicht mehr")).toHaveCount(0)
-      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("1 Änderung wartet")
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert: 1 Änderung")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
       expect(await (await fetch(`${site.url}/album/`)).text()).toMatch(/data-crop="karte" style="object-position: 20% 10%"/)

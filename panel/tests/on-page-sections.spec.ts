@@ -119,7 +119,7 @@ test.describe("at 1440 px", () => {
 
     await expect(entries(page)).toHaveText([/Öffnungszeiten/, /Text/, /Titelbild/])
     await expect.poll(() => shown(page)).toEqual([ZEITEN, TEXT, HERO])
-    await expect(status(page)).toContainText("1 Änderung wartet")
+    await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
 
     await page.getByRole("button", { name: "Schritt zurück" }).click()
     await expect(entries(page)).toHaveText([/Titelbild/, /Öffnungszeiten/, /Text/])

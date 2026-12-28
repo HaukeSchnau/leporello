@@ -24,6 +24,8 @@ export function Row(props: {
   readonly lead?: ReactNode
   readonly title: string
   readonly detail?: string | undefined
+  /** Who and when, under what they did. */
+  readonly note?: string | undefined
   readonly state?: Areas.State | undefined
 }) {
   const inside = (
@@ -31,7 +33,8 @@ export function Row(props: {
       {props.lead}
       <span className="row-t">
         <span className="row-n">{props.title}</span>
-        {props.detail !== undefined && props.detail !== "" && <small>{props.detail}</small>}
+        {props.detail !== undefined && props.detail !== "" && <small className={props.note === undefined ? undefined : "row-what"}>{props.detail}</small>}
+        {props.note !== undefined && <small>{props.note}</small>}
       </span>
       {props.state !== undefined && <StateMark state={props.state} />}
     </>

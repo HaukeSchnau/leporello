@@ -92,6 +92,12 @@ final class SectionType
         return $this->fields->hidden($values);
     }
 
+    /** @return list<Field> in declared order */
+    public function allFields(): array
+    {
+        return $this->fields->all();
+    }
+
     public function field(string $name): ?Field
     {
         return $this->fields->get($name);
