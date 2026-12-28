@@ -109,6 +109,26 @@ final class FilesApiTest extends TestCase
         self::assertSame(404, $this->api('POST', 'media/' . self::BROT . '/version', ['name' => '0123456789abcdef.jpg'])['status']);
     }
 
+    public function testAVersionThatWaitsInADraftLeavesTheSearchAloneUntilItIsOnline(): void
+    {
+        $this->writePage('downloads', self::DOWNLOADS, 'downloads', ['title' => 'Downloads', 'pflicht' => [['id' => 'it_01JFQ9D0C00000000000000001', 'fields' => ['datei' => self::PREISLISTE]]]]);
+        // A hand edit has no log entry, so where files are used is read anew.
+        @unlink("$this->site/storage/state/media-uses.json");
+        self::assertSame(200, $this->api('PUT', 'media/' . self::PREISLISTE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Preise']]])['status']);
+        $this->publishDraft(self::PREISLISTE);
+        $found = fn (string $word): mixed => self::decode($this->leporello(['search', $word])[1])['total'];
+        self::assertSame(1, $found('Preise'));
+        $manifest = $this->read('search/de/manifest.json');
+
+        self::assertSame(201, $this->newVersion(self::PREISLISTE, 'Preise 2027.pdf', self::textPdf(['Kürbiskernbrot 4,80 €']))['status']);
+
+        self::assertSame(0, $found('Kürbiskernbrot'));
+        self::assertSame($manifest, $this->read('search/de/manifest.json'), 'Nobody finds what is not online, so whoever sends it does not wait for a new index.');
+
+        $this->publishDraft(self::PREISLISTE);
+        self::assertSame(1, $found('Kürbiskernbrot'));
+    }
+
     public function testANewVersionJoinsWhatTheDraftSaysAlreadyAndTakesThePlaceOfTheOneChosenBefore(): void
     {
         self::assertSame(200, $this->api('PUT', 'media/' . self::PREISLISTE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Preise 2027']]])['status']);
