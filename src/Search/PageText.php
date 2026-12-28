@@ -24,11 +24,14 @@ use Leporello\Schema\When;
  * A PDF, a sound file and a film have text too: their title, their caption and what was read from the
  * PDF. They are searched while a searched Page holds them in a file Field, or links them in a link Field
  * or in rich text, the same rule that keeps drafts, unlisted Pages and hidden Sections out.
+ *
+ * For the team (`$forTeam`) nothing is left out that someone typed: what `search: false` keeps from visitors,
+ * hidden Sections, phone numbers and email addresses are there too.
  */
 final readonly class PageText
 {
     /** @param array<mixed> $dump the Schema dump, decoded to arrays */
-    public function __construct(private array $dump) {}
+    public function __construct(private array $dump, private bool $forTeam = false) {}
 
     /**
      * @param ?string $translation the language, unless it is the source language
@@ -85,13 +88,30 @@ final readonly class PageText
     }
 
     /**
-     * @return array{string, list<array{string, string}>, list<string>}|null the title, each line with
-     *     the path of the Field that holds it, and the media IDs linked to
+     * The same text by the Field a person edits it in: a list item's at the path through the item, and an Embed's
+     * at the rich text that holds it.
+     *
+     * @return array<string, string> each Field's text by path, one paragraph or value per line
+     */
+    public function inputs(Page $page, ?string $translation): array
+    {
+        [$title, $lines] = $this->read($page, $translation) ?? ['', []];
+        $inputs = $title === '' ? [] : ['title' => $title];
+        foreach ($lines as [, $line, $path]) {
+            $inputs[$path] = isset($inputs[$path]) ? "$inputs[$path]\n$line" : $line;
+        }
+
+        return $inputs;
+    }
+
+    /**
+     * @return array{string, list<array{string, string, string}>, list<string>}|null the title, each line with
+     *     the path of the Field that holds it and of the one it is edited in, and the media IDs linked to
      */
     private function read(Page $page, ?string $translation): ?array
     {
         $template = $this->entry('templates', $page->template);
-        if ($template === null || ($template['search'] ?? true) === false) {
+        if ($template === null || !$this->isSearched($template)) {
             return null;
         }
         $title = '';
@@ -99,10 +119,10 @@ final readonly class PageText
         $media = [];
         foreach (self::shown(Values::fields($template), (object) $page->fields()) as $name => $field) {
             [$value, $inside] = self::value($page, $translation, $name, $field, $page->field($name));
-            if ($name === 'title' && ($field['search'] ?? true) !== false) {
+            if ($name === 'title' && $this->isSearched($field)) {
                 $title = is_string($value) ? $value : '';
             } else {
-                $this->collect($field, $name, $name, $value, $page, $inside, $lines, $media);
+                $this->collect($field, $name, $name, self::input($name, $translation, $inside), $value, $page, $inside, $lines, $media);
             }
         }
 
@@ -112,19 +132,21 @@ final readonly class PageText
     /**
      * @param array<mixed> $field the Field's entry in the dump
      * @param string $owner the path of the Field that holds the text, as `get_page` lists it
-     * @param list<array{string, string}> $lines
+     * @param string $input the path of the Field the text is edited in
+     * @param list<array{string, string, string}> $lines
      * @param list<string> $media
      */
-    private function collect(array $field, string $path, string $owner, mixed $value, Page $page, ?string $translation, array &$lines, array &$media): void
+    private function collect(array $field, string $path, string $owner, string $input, mixed $value, Page $page, ?string $translation, array &$lines, array &$media): void
     {
-        if (($field['search'] ?? true) === false) {
+        if (!$this->isSearched($field)) {
             return;
         }
         match ($field['type'] ?? null) {
-            'text' => is_string($value) ? $lines[] = [$owner, $value] : null,
+            'text' => is_string($value) ? $lines[] = [$owner, $value, $input] : null,
+            'tel', 'email' => $this->forTeam && is_string($value) ? $lines[] = [$owner, $value, $input] : null,
             'link', 'file' => self::link($value, $media),
-            'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $page, $translation, $lines, $media) : null,
-            'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $page, $translation, $lines, $media) : null,
+            'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $input, $page, $translation, $lines, $media) : null,
+            'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $input, $page, $translation, $lines, $media) : null,
             'sections' => is_array($value) ? $this->sections($value, $field, $path, $page, $translation, $lines, $media) : null,
             default => null,
         };
@@ -142,7 +164,7 @@ final readonly class PageText
     /**
      * @param array<mixed> $sections
      * @param array<mixed> $field
-     * @param list<array{string, string}> $lines
+     * @param list<array{string, string, string}> $lines
      * @param list<string> $media
      */
     private function sections(array $sections, array $field, string $path, Page $page, ?string $translation, array &$lines, array &$media): void
@@ -151,8 +173,8 @@ final readonly class PageText
         foreach ($sections as $section) {
             $type = $section instanceof \stdClass ? $section->type ?? null : null;
             $entry = is_string($type) && in_array($type, $allow, true) ? $this->entry('sectionTypes', $type) : null;
-            if ($entry !== null && ($section->hidden ?? false) !== true) {
-                $this->inside([$section], 'se', Values::fields($entry), $path, $path, $page, $translation, $lines, $media);
+            if ($entry !== null && ($this->forTeam || ($section->hidden ?? false) !== true)) {
+                $this->inside([$section], 'se', Values::fields($entry), $path, $path, $path, $page, $translation, $lines, $media);
             }
         }
     }
@@ -163,10 +185,11 @@ final readonly class PageText
      * @param array<mixed> $objects
      * @param array<string, array<mixed>> $fields
      * @param string $owner the path of the Field that holds the objects, as `get_page` lists it
-     * @param list<array{string, string}> $lines
+     * @param string $input the path the objects are edited at
+     * @param list<array{string, string, string}> $lines
      * @param list<string> $media
      */
-    private function inside(array $objects, string $prefix, array $fields, string $path, string $owner, Page $page, ?string $translation, array &$lines, array &$media): void
+    private function inside(array $objects, string $prefix, array $fields, string $path, string $owner, string $input, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         foreach ($objects as $object) {
             $id = $object instanceof \stdClass ? $object->id ?? null : null;
@@ -178,7 +201,8 @@ final readonly class PageText
                 $at = "$path/$id/$name";
                 $own = $prefix === 'se' || ($prefix === 'it' && ($field['translatable'] ?? false) === true) ? $at : $owner;
                 [$value, $inside] = self::value($page, $translation, $at, $field, $values->{$name} ?? null);
-                $this->collect($field, $at, $own, $value, $page, $inside, $lines, $media);
+                $edited = $prefix === 'em' ? $input : self::input("$input/$id/$name", $translation, $inside);
+                $this->collect($field, $at, $own, $edited, $value, $page, $inside, $lines, $media);
             }
         }
     }
@@ -188,15 +212,15 @@ final readonly class PageText
      * together, as a mark may split a word. An Embed's Fields sit at the rich text's path and the Embed's ID.
      *
      * @param array<mixed> $nodes
-     * @param list<array{string, string}> $lines
+     * @param list<array{string, string, string}> $lines
      * @param list<string> $media
      */
-    private function richText(array $nodes, string $path, string $owner, Page $page, ?string $translation, array &$lines, array &$media): void
+    private function richText(array $nodes, string $path, string $owner, string $input, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         $line = '';
-        $flush = static function () use (&$line, &$lines, $owner): void {
+        $flush = static function () use (&$line, &$lines, $owner, $input): void {
             if (trim($line) !== '') {
-                $lines[] = [$owner, $line];
+                $lines[] = [$owner, $line, $input];
             }
             $line = '';
         };
@@ -216,9 +240,9 @@ final readonly class PageText
             $attrs = $node->attrs ?? null;
             $embed = ($node->type ?? null) === 'embed' && $attrs instanceof \stdClass && is_string($attrs->type ?? null) ? $this->entry('embeds', $attrs->type) : null;
             if ($embed !== null) {
-                $this->inside([$attrs], 'em', Values::fields($embed), $path, $owner, $page, $translation, $lines, $media);
+                $this->inside([$attrs], 'em', Values::fields($embed), $path, $owner, $input, $page, $translation, $lines, $media);
             } elseif (is_array($node->content ?? null)) {
-                $this->richText($node->content, $path, $owner, $page, $translation, $lines, $media);
+                $this->richText($node->content, $path, $owner, $input, $page, $translation, $lines, $media);
             }
         }
         $flush();
@@ -248,6 +272,18 @@ final readonly class PageText
         $translated = $translation === null || ($isList && ($field['translatable'] ?? false) !== true) ? null : $page->translation($translation, $path);
 
         return $translated instanceof \stdClass && property_exists($translated, 'value') ? [$translated->value, $isList ? null : $translation] : [$stored, $translation];
+    }
+
+    /** Where the panel edits the Field at $path: a list of the language's own has a step of its own there (FieldPath.ts). */
+    private static function input(string $path, ?string $translation, ?string $inside): string
+    {
+        return $translation !== null && $inside === null ? "$path/\$own" : $path;
+    }
+
+    /** @param array<mixed> $entry a Template's or Field's entry in the dump */
+    private function isSearched(array $entry): bool
+    {
+        return $this->forTeam || ($entry['search'] ?? true) !== false;
     }
 
     /** @return array<mixed>|null a Template's, Section type's or Embed's entry in the dump */

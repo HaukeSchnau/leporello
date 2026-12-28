@@ -970,6 +970,8 @@ export const make = (options: {
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
     if (restored || (behind && isSafe)) schedule()
     uploads.deliver()
+    if (aim?.page === loaded.page) goTo(aim.key)
+    aim = null
   }
 
   /** Puts offered edits into the draft, as one undo step where the live Site did not move under them, or drops them. */
@@ -1776,6 +1778,16 @@ export const make = (options: {
     registry.set(focusAtom, path)
   }
 
+  /** The Field to show once its Page is open. */
+  let aim: { readonly page: string; readonly key: string } | null = null
+
+  /** Opens a Page at one of its Fields, named by its draft key. */
+  const openAt = (page: string, key: string) => {
+    if (current()?.page === page) return goTo(key)
+    aim = { page, key }
+    window.location.hash = `#/seiten/${page}`
+  }
+
   /** Opens the Site Fields at the one a Page shows, in the language the person works in. */
   const openSiteField = (path: string) => {
     const lang = registry.get(languageAtom)
@@ -2062,6 +2074,7 @@ export const make = (options: {
     selectField,
     confirmTranslation,
     goTo,
+    openAt,
     openSiteField,
     undo,
     redo,

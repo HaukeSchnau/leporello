@@ -300,6 +300,7 @@ final readonly class PanelApi
             ['GET', 'trash'] => $read(fn (): array => (new HistoryApi($this->site))->trash()),
             ['DELETE', 'trash/{record}'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => (new HistoryApi($this->site))->erase((string) $deleted, self::author($account)))),
             ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
+            ['GET', 'search'] => $read(fn (Account $account): array => (new SearchApi($this->site))->find($request, self::author($account))),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),

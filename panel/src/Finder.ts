@@ -1,12 +1,14 @@
 import type { Api } from "./Api.ts"
 import type { Areas } from "./Areas.ts"
 import { Days } from "./Days.ts"
+import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import type { Option } from "./TargetSearch.tsx"
 import { Targets } from "./Targets.ts"
+import type { Texts } from "./Texts.ts"
 
 // The panel's one search: everything a person may look for, in groups, each hit with where it lies. It looks
 // through what the panel has loaded, so it answers with each key. Which Page comes before which is Targets.pages().
@@ -17,6 +19,8 @@ export interface Hit extends Option {
   readonly href: string
   /** The Site Field it is, which `href` alone doesn't open. */
   readonly field?: string
+  /** The Field of a Page whose text it is, by its draft key. */
+  readonly at?: { readonly page: string; readonly key: string }
   /** Each Field of a list's entry, so that the cursor goes to the one the person looked for. */
   readonly parts?: ReadonlyArray<{ readonly path: string; readonly label: string; readonly text: string }>
   /** It leaves the panel for the website. */
@@ -100,9 +104,17 @@ export interface Opened {
   readonly groups: ReadonlyArray<string>
 }
 
-/** The search over `sources`, which it prepares once. */
-export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: Sources): ((query: string, opened: Opened) => ReadonlyArray<Hit>) => {
+/** The heading over what is found in the text of Pages. */
+const IN_TEXT = "Im Text"
+
+/**
+ * The search over `sources`, which it prepares once. `texts` is what the server found in the texts: null while that is
+ * on its way, and left out when none comes. It stands below everything found by name, so that it moves nothing when it
+ * comes. Photos are many and rarely meant, so they stand below it, and wait for it.
+ */
+export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: Sources): ((query: string, opened: Opened, texts?: Texts.Found | null) => ReadonlyArray<Hit>) => {
   const areaOf = new Map(areas.map((area) => [area.name, area]))
+  const byId = new Map(pages.map((page) => [page.id, page]))
   const names = new Map(pages.map((page) => [page.path, page.title ?? PageTree.slug(page.path)]))
   const under = (path: string) => {
     const folders = path.split("/").slice(0, -1)
@@ -149,7 +161,7 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
     return { ...groupOf([...ahead, ...own.filter((page) => !isAhead(page))], pageHit), ahead: ahead.length > 0 }
   }
 
-  return (query, opened) => {
+  return (query, opened, texts) => {
     if (query.trim() === "") {
       const last = recent.flatMap((id) => [...pages.filter((page) => page.id === id).map(pageHit), ...files.filter((file) => file.id === id).map(fileHit)])
       return [...toDo, ...last.map((hit) => ({ ...hit, group: "Zuletzt offen" }))]
@@ -166,13 +178,20 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
       ...areas.map((area) => inArea(area, found)),
       groupOf(inSite(query.trim(), number), own),
       groupOf(inFiles.filter(isDocument), fileHit),
-      groupOf(inFiles.filter((file) => !isDocument(file)), fileHit),
       groupOf(toGo.filter(fits), own),
     ]
+    const named = new Set(found)
+    const isAnswered = texts === undefined || texts?.query === query.trim()
+    const inTexts = (isAnswered ? (texts?.hits ?? []) : []).flatMap(({ page: id, field, lang, text }) => {
+      const page = byId.get(id)
+      return page === undefined || named.has(page) ? [] : [{ page, key: lang === undefined ? field : Draft.key(field, lang), text }]
+    })
     const place = ({ take, ahead }: Group) => (Targets.isExact(take(1)[0]?.title ?? "", query) ? 0 : ahead === true ? 1 : 2)
     return groups
       .filter(({ size }) => size > 0)
       .toSorted((a, b) => place(a) - place(b))
+      .concat(groupOf(inTexts, ({ page, key, text }): Hit => ({ ...pageHit(page), id: `text ${page.id}`, group: IN_TEXT, excerpt: text, at: { page: page.id, key } })), groupOf(isAnswered ? inFiles.filter((file) => !isDocument(file)) : [], fileHit))
+      .filter(({ size }) => size > 0)
       .flatMap(({ size, take }): ReadonlyArray<Hit> => {
         const group = take(1)[0]?.group ?? ""
         const rest = size - SHOWN

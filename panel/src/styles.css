@@ -4412,6 +4412,14 @@ a.row-a:hover,
 .find .tg > .hint:not(:empty) {
   padding-block: 10px;
 }
+.tg-ex {
+  text-wrap: pretty;
+}
+.tg-ex mark {
+  background: none;
+  color: var(--c-ink);
+  font-weight: 600;
+}
 .find-wait {
   padding: 0 16px 10px;
 }
