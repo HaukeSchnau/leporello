@@ -116,6 +116,8 @@ export interface ListField {
   /** Whether each language has a list of its own, which is then one Translation. */
   readonly translatable?: boolean
   readonly type: "list"
+  /** What one entry is, such as "Person". */
+  readonly entry?: string
   readonly fields: ReadonlyArray<Field>
 }
 
@@ -211,7 +213,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   SelectField,
   ColourField,
   RichTextField,
-  Schema.Struct({ ...common, type: Schema.Literal("list"), fields: Schema.Array(Schema.suspend(() => Field)) }),
+  Schema.Struct({ ...common, type: Schema.Literal("list"), entry: Schema.optionalKey(Schema.String), fields: Schema.Array(Schema.suspend(() => Field)) }),
   Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
   OtherField,
 ])

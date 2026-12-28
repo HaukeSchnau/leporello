@@ -150,6 +150,7 @@ final readonly class ChangeWords
         $fields = array_map(static fn (string $name): ?Field => $list->field($name), $names);
         $has = static fn (string $class): bool => array_filter($fields, static fn (?Field $field): bool => $field instanceof $class) !== [];
         [$one, $many] = match (true) {
+            $list->noun() !== null => [$list->noun(), 'Einträge'],
             $has(Image::class) => ['Foto', 'Fotos'],
             $has(File::class) => ['Datei', 'Dateien'],
             default => ['Eintrag', 'Einträge'],

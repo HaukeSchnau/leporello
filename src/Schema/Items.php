@@ -13,12 +13,30 @@ final class Items extends Field
 {
     private Fields $fields;
     private bool $perLanguage = false;
+    private ?string $entry = null;
 
     public function fields(Field ...$fields): static
     {
         $this->fields = Fields::of(...$fields);
 
         return $this;
+    }
+
+    /** What one item is, in one word and as a button says it: `entry('Person')` for "Person hinzufügen". */
+    public function entry(string $noun): static
+    {
+        if (trim($noun) === '') {
+            $this->mistake("entry() needs the word for one item, as in entry('Person')");
+        }
+        $this->entry = $noun;
+
+        return $this;
+    }
+
+    /** The word for one item, or null when the Schema has none. */
+    public function noun(): ?string
+    {
+        return $this->entry;
     }
 
     /** Lets the list hold other items, or the same in another order, in each language. */
@@ -63,7 +81,7 @@ final class Items extends Field
     {
         $fields = $this->fields->toDump();
 
-        return ['fields' => $this->perLanguage ? self::untranslated($fields) : $fields];
+        return ($this->entry === null ? [] : ['entry' => $this->entry]) + ['fields' => $this->perLanguage ? self::untranslated($fields) : $fields];
     }
 
     /**
