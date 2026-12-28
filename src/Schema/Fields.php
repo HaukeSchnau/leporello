@@ -63,7 +63,7 @@ final readonly class Fields
                 $field->isSetting() && $field instanceof Sections => [['path' => $path, 'message' => 'is a sections Field, which is the body of the Page and no setting']],
                 !$defaults && $field->start(new \DateTimeImmutable()) !== null => [['path' => $path, 'message' => 'has a default, which only a Field of a Template can have: a new Page starts with it']],
                 isset($seen[$field->name]) => [['path' => $path, 'message' => "is declared twice; each Field of $owner needs its own name"]],
-                default => [...$this->conditionProblems($field, $path, $seen), ...$this->startProblems($field, $path, $seen), ...$field->schemaProblems($path, $site)],
+                default => [...$this->conditionProblems($field, $path, $seen), ...$this->startProblems($field, $path, $seen), ...$this->descriptionProblems($field, $path), ...$field->schemaProblems($path, $site)],
             }];
             $seen[$field->name] = true;
         }
@@ -107,6 +107,26 @@ final readonly class Fields
         return $start === null || (isset($above[$start]) && $this->byName[$start] instanceof Date)
             ? []
             : [['path' => $path, 'message' => "comes after $start, which is no date above it among the same Fields"]];
+    }
+
+    /**
+     * What is wrong with the Field that describes an image.
+     *
+     * @return list<SchemaProblem>
+     */
+    private function descriptionProblems(Field $field, string $path): array
+    {
+        if (!$field instanceof Image || $field->descriptionField() === null) {
+            return [];
+        }
+        $by = $field->descriptionField();
+        $message = match (true) {
+            !($this->byName[$by] ?? null) instanceof Text => "is described by $by, which is no text among the same Fields",
+            $field->requiresAlt() => "is described by $by, so it needs no alt text of its own: call required() on $by in place of requireAlt() here",
+            default => null,
+        };
+
+        return $message === null ? [] : [['path' => $path, 'message' => $message]];
     }
 
     /**
