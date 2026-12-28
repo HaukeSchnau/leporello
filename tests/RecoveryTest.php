@@ -52,6 +52,9 @@ final class RecoveryTest extends TestCase
         self::assertIsArray($body['account'] ?? null);
         self::assertSame('invited', $body['account']['status'] ?? null);
         self::assertSame('anna', is_array($body['account']['recovered'] ?? null) ? $body['account']['recovered']['by'] ?? null : null, 'The team sees who did it.');
+        self::assertEqualsWithDelta(72 * 3600, self::linkSeconds($body), 60, 'It opens an account in use without anything else, so it stays short.');
+        self::assertEqualsWithDelta(72 * 3600, self::linkSeconds(self::decode($again = $this->api('POST', "accounts/$this->bensId/link", $this->anna)['body'])), 60, 'So does the one that replaces it.');
+        $body = self::decode($again);
         foreach (['full' => $this->ben, 'halfway' => $halfway] as $stage => $session) {
             self::assertSame(401, $this->api('GET', 'session', $session)['status'], "The $stage session ended at once.");
         }
@@ -61,6 +64,7 @@ final class RecoveryTest extends TestCase
         self::assertSame(200, $set['status'], $set['body']);
         self::assertSame('enrol', self::decode($set['body'])['stage']);
         $enrolling = self::headers($set);
+        self::assertTrue($this->listed($this->bensId)['enrolling'] ?? null, 'The team sees that Ben is not in yet.');
         foreach ([['GET', 'pages'], ['GET', 'accounts'], ['POST', "accounts/$this->annasId/recover"]] as [$method, $route]) {
             self::assertSame(403, $this->api($method, $route, $enrolling)['status'], "$method $route: no privilege before the second factor.");
         }
@@ -69,6 +73,7 @@ final class RecoveryTest extends TestCase
         unset($this->totpSecrets[self::BEN], $this->usedSteps[self::BEN]);
         $full = self::headers($this->finishLogin($set, self::BEN));
         self::assertSame(200, $this->api('GET', 'accounts', $full)['status']);
+        self::assertFalse($this->listed($this->bensId)['enrolling'] ?? null);
         self::assertSame(404, $this->setPassword(self::linkToken($body))['status'], 'The link works once.');
     }
 
@@ -209,6 +214,29 @@ final class RecoveryTest extends TestCase
         self::assertIsArray($options);
 
         return self::stringAt($options, 'challenge');
+    }
+
+    /** @param array<mixed> $body */
+    private static function linkSeconds(array $body): int
+    {
+        $link = $body['link'] ?? null;
+        self::assertIsArray($link);
+        self::assertIsString($link['expiresAt'] ?? null);
+
+        return (int) strtotime($link['expiresAt']) - time();
+    }
+
+    /** @return array<mixed> the account as Anna's list shows it */
+    private function listed(string $id): array
+    {
+        $accounts = self::decode($this->api('GET', 'accounts', $this->anna)['body'])['accounts'] ?? null;
+        self::assertIsArray($accounts);
+        foreach ($accounts as $account) {
+            if (is_array($account) && ($account['id'] ?? null) === $id) {
+                return $account;
+            }
+        }
+        self::fail("The list has no account $id.");
     }
 
     /** @param array<mixed> $made an answer with a password link */

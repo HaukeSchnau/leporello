@@ -73,12 +73,13 @@ final class AccountsTest extends TestCase
         $account = self::array($body['account'] ?? null);
         $id = self::string($account['id'] ?? null);
         self::assertMatchesRegularExpression('/\Aus_[0-9A-Z]{26}\z/', $id);
-        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'invited'], array_diff_key($account, ['createdAt' => true]));
+        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'invited', 'enrolling' => false], array_diff_key($account, ['createdAt' => true, 'linkExpiresAt' => true]));
         $link = self::array($body['link'] ?? null);
         $token = self::string($link['token'] ?? null);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', $token, '256 random bits');
         $expires = strtotime(self::string($link['expiresAt'] ?? null)) - time();
-        self::assertEqualsWithDelta(72 * 3600, $expires, 60, 'The link lasts three days.');
+        self::assertEqualsWithDelta(30 * 86400, $expires, 60, 'An invitation outlasts the holidays.');
+        self::assertSame($link['expiresAt'], $this->listed($id)['linkExpiresAt'], 'The list says until when.');
 
         $stored = $this->storageBytes();
         self::assertStringNotContainsString($token, $stored, 'Only the hash is stored.');
@@ -93,7 +94,7 @@ final class AccountsTest extends TestCase
         self::assertSame(200, $this->logInResponse(self::BEN, self::BENS_PASSWORD)['status']);
         self::assertSame(404, $this->setPassword($token, 'Ein anderes Passwort')['status'], 'The link works once.');
         self::assertSame(200, $this->logInResponse(self::BEN, self::BENS_PASSWORD)['status'], 'The used link changed nothing.');
-        self::assertSame('active', $this->listed($id)['status']);
+        self::assertSame(['active', null], [$this->listed($id)['status'], $this->listed($id)['linkExpiresAt']]);
     }
 
     public function testOnlyTheSitesOwnUserMayEnterItsStorage(): void
@@ -172,7 +173,9 @@ final class AccountsTest extends TestCase
     public function testTheAdminListsEveryAccountWithItsStatus(): void
     {
         $ben = $this->createEditor($this->anna, self::BEN, self::BENS_PASSWORD);
-        $carla = self::string(self::array(self::decode($this->api('POST', 'accounts', ['email' => 'carla@backstube-moewe.test'])['body'])['account'] ?? null)['id'] ?? null);
+        $invited = self::decode($this->api('POST', 'accounts', ['email' => 'carla@backstube-moewe.test'])['body']);
+        $carla = self::string(self::array($invited['account'] ?? null)['id'] ?? null);
+        $carlas = self::string(self::array($invited['link'] ?? null)['expiresAt'] ?? null);
         $dirk = self::string(self::array(self::decode($this->api('POST', 'accounts', ['email' => 'dirk@backstube-moewe.test'])['body'])['account'] ?? null)['id'] ?? null);
         self::assertSame(200, $this->api('POST', "accounts/$dirk/disable")['status']);
 
@@ -181,10 +184,10 @@ final class AccountsTest extends TestCase
         self::assertSame(200, $listed['status'], $listed['body']);
         $accounts = array_map(static fn (mixed $account): array => array_diff_key(self::array($account), ['createdAt' => true]), self::array(self::decode($listed['body'])['accounts'] ?? null));
         self::assertSame([
-            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna', 'status' => 'active'],
-            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'active'],
-            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla', 'status' => 'invited'],
-            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk', 'status' => 'disabled'],
+            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false],
+            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false],
+            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla', 'status' => 'invited', 'linkExpiresAt' => $carlas, 'enrolling' => false],
+            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk', 'status' => 'disabled', 'linkExpiresAt' => null, 'enrolling' => false],
         ], $accounts, 'Oldest first.');
         self::assertStringNotContainsString('passwordHash', $listed['body']);
         self::assertStringNotContainsString('$argon2', $listed['body']);
@@ -224,15 +227,44 @@ final class AccountsTest extends TestCase
         self::assertSame(200, $this->setPassword($token, self::BENS_PASSWORD)['status'], 'Refused attempts left the link usable.');
     }
 
-    public function testALinkExpiresAfterThreeDays(): void
+    public function testAnInvitationOutlastsTheHolidaysAndThenExpires(): void
     {
         $token = $this->invite(self::BEN);
 
-        $this->restartServer(['LEPORELLO_TEST_NOW' => gmdate('Y-m-d\TH:i:s\Z', time() + 72 * 3600 + 60)]);
+        $this->restartServer(['LEPORELLO_TEST_NOW' => gmdate('Y-m-d\TH:i:s\Z', time() + 29 * 86400)]);
+        self::assertSame(200, $this->readLink($token)['status']);
+        $this->restartServer(['LEPORELLO_TEST_NOW' => gmdate('Y-m-d\TH:i:s\Z', time() + 30 * 86400 + 60)]);
         $expired = $this->setPassword($token, self::BENS_PASSWORD);
 
         self::assertSame(404, $expired['status'], $expired['body']);
         self::assertSame(401, $this->logInResponse(self::BEN, self::BENS_PASSWORD)['status']);
+    }
+
+    public function testALinkForAnAccountInUseIsShorterThanAnInvitationAndTheListSaysThatItWaits(): void
+    {
+        $ben = $this->createEditor($this->anna, self::BEN, self::BENS_PASSWORD);
+
+        $made = self::decode($this->api('POST', "accounts/$ben/link")['body']);
+
+        $expires = self::string(self::array($made['link'] ?? null)['expiresAt'] ?? null);
+        self::assertEqualsWithDelta(14 * 86400, strtotime($expires) - time(), 60);
+        self::assertSame(['active', $expires], [$this->listed($ben)['status'], $this->listed($ben)['linkExpiresAt']]);
+    }
+
+    public function testAnAdminEndsALinkAndTheAccountStaysAsItIs(): void
+    {
+        $ben = $this->createEditor($this->anna, self::BEN, self::BENS_PASSWORD);
+        $session = $this->logIn(self::BEN, self::BENS_PASSWORD);
+        $token = self::string(self::array(self::decode($this->api('POST', "accounts/$ben/link")['body'])['link'] ?? null)['token'] ?? null);
+
+        $ended = $this->api('DELETE', "accounts/$ben/link");
+
+        self::assertSame(200, $ended['status'], $ended['body']);
+        self::assertNull($this->listed($ben)['linkExpiresAt']);
+        self::assertSame(404, $this->setPassword($token, 'Ein anderes Passwort')['status']);
+        self::assertSame(200, $this->api('GET', 'session', as: $session)['status']);
+        self::assertSame(200, $this->logInResponse(self::BEN, self::BENS_PASSWORD)['status']);
+        self::assertSame(200, $this->api('DELETE', "accounts/$ben/link")['status'], 'Ending it twice changes nothing.');
     }
 
     public function testANewLinkReplacesTheOldOne(): void
@@ -339,6 +371,7 @@ final class AccountsTest extends TestCase
         foreach (['disable', 'enable', 'link'] as $action) {
             self::assertSame(404, $this->api('POST', "accounts/us_01JFQ9N0B0DY00000000000000/$action")['status'], $action);
         }
+        self::assertSame(404, $this->api('DELETE', 'accounts/us_01JFQ9N0B0DY00000000000000/link')['status']);
     }
 
     public function testAccountWritesNeedTheCsrfToken(): void
@@ -347,6 +380,7 @@ final class AccountsTest extends TestCase
 
         self::assertSame(403, $this->api('POST', 'accounts', ['email' => 'carla@backstube-moewe.test'], headers: ['X-Leporello-Csrf' => ''])['status']);
         self::assertSame(403, $this->api('POST', "accounts/$ben/disable", headers: ['X-Leporello-Csrf' => 'falsch'])['status']);
+        self::assertSame(403, $this->api('DELETE', "accounts/$ben/link", headers: ['X-Leporello-Csrf' => 'falsch'])['status']);
         self::assertSame('active', $this->listed($ben)['status']);
     }
 
@@ -360,6 +394,7 @@ final class AccountsTest extends TestCase
         yield 'disable an account' => ['POST', 'accounts/{other}/disable'];
         yield 'enable an account' => ['POST', 'accounts/{other}/enable'];
         yield 'new link' => ['POST', 'accounts/{other}/link'];
+        yield 'end a link' => ['DELETE', 'accounts/{other}/link'];
         yield 'recover an account' => ['POST', 'accounts/{other}/recover'];
         yield "list another account's tokens" => ['GET', 'accounts/{other}/tokens'];
         yield 'create a token for another account' => ['POST', 'accounts/{other}/tokens'];

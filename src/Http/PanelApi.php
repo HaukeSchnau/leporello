@@ -349,6 +349,7 @@ final readonly class PanelApi
             ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
             ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->enable((string) $account)))),
             ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
+            ['DELETE', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->endLink((string) $account)))),
             ['POST', 'accounts/{account}/recover'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->recover($request, $caller, (string) $account))),
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
