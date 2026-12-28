@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react"
 import { type FormEvent, useContext, useState } from "react"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
+import { Problem } from "./Problem.tsx"
 
 export function Login({ message }: { readonly message: string | null }) {
   const registry = useContext(RegistryContext)
@@ -33,20 +34,16 @@ export function Login({ message }: { readonly message: string | null }) {
           <span className="fld-l">Passwort</span>
           <input className="in" name="password" type="password" autoComplete="current-password" required />
         </label>
-        {message !== null && (
-          <p className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {message}
-          </p>
-        )}
+        <Problem problem={message} />
         <button className="btn-pri" type="submit" disabled={busy}>
           Anmelden
         </button>
         {Passkey.supported() && (
           <button className="btn-sec" type="button" disabled={busy} onClick={() => void passkey()}>
-            Passkey statt Passwort
+            {Passkey.CONFIRM}
           </button>
         )}
-        {Passkey.supported() && <p className="hint login-pk">Damit meldest du dich mit Fingerabdruck, Gesicht oder PIN an. Das geht nur, wenn du es vorher eingerichtet hast.</p>}
+        {Passkey.supported() && <p className="hint login-pk">Ohne Passwort, wenn du das auf diesem Gerät schon eingerichtet hast.</p>}
         <a className="login-x" href="#/passwort-vergessen">
           Passwort vergessen?
         </a>

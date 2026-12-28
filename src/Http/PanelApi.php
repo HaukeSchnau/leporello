@@ -98,6 +98,7 @@ final readonly class PanelApi
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
     public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
 
+    private const string LINK_INVALID = 'Dieser Link gilt nicht mehr. Bitte frag nach einem neuen.';
     private const string BAD_NAME = 'Ein Name hat höchstens ' . Accounts::NAME_LENGTH . ' Zeichen und steht in einer Zeile.';
 
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
@@ -262,6 +263,9 @@ final readonly class PanelApi
         return match ($at) {
             ['POST', 'login'] => $this->logIn($request),
             ['POST', 'password'] => $this->setPassword($request),
+            ['POST', 'password/link'] => $this->readLink($request),
+            // Whether the Site can mail a reset link at all, which says nothing about any account.
+            ['GET', 'password/reset'] => self::json(200, ['mail' => $this->site->config()->smtp !== null]),
             ['POST', 'password/reset'] => $this->requestReset($request),
             ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
             ['PUT', 'account/name'] => $write(fn (Account $account, Session $session): array => $this->rename($request, $account, $session)),
@@ -340,11 +344,12 @@ final readonly class PanelApi
             ['POST', 'pages/{page}/offline'] => $write(fn (Account $account): array => $this->takeOffline($account, (string) $page)),
             ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
-            ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map(static fn (AccountEntry $entry): array => $entry->toJson(), Accounts::of($this->site)->list())]))),
+            ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map($this->describeEntry(...), Accounts::of($this->site)->list())]))),
             ['POST', 'accounts'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createAccount($request))),
             ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
-            ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::entry(Accounts::of($this->site)->enable((string) $account)))),
+            ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->enable((string) $account)))),
             ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
+            ['POST', 'accounts/{account}/recover'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->recover($request, $caller, (string) $account))),
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
             ['PUT', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->switchToken($request, $caller, (string) $account, (string) $token)),
@@ -409,7 +414,7 @@ final readonly class PanelApi
     }
 
     /**
-     * Creates an account from `{email, role?}`, an editor's unless the role is `admin`. A new admin
+     * Creates an account from `{email, role?, name?}`, an editor's unless the role is `admin`. A new admin
      * enrolls a second factor at their first login. The answer carries the one-time password link's
      * token, which the admin hands to its person; it appears nowhere else.
      *
@@ -428,15 +433,19 @@ final readonly class PanelApi
         if ($role !== 'editor' && $role !== 'admin') {
             return self::json(400, ['error' => 'Ein Konto ist für die Redaktion (editor) oder ein Admin (admin).']);
         }
+        $name = is_string($input->name ?? '') ? Accounts::readName($input->name ?? '') : false;
+        if ($name === false) {
+            return self::json(400, ['error' => self::BAD_NAME]);
+        }
         try {
-            [$entry, $link] = Accounts::of($this->site)->invite($email, $role);
+            [$entry, $link] = Accounts::of($this->site)->invite($email, $role, $name);
         } catch (AccountTaken) {
             return self::json(409, ['error' => 'Für diese E-Mail-Adresse gibt es schon ein Konto.']);
         } catch (AccountError) {
             return self::json(400, ['error' => 'Das ist keine E-Mail-Adresse.']);
         }
 
-        return self::json(201, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+        return self::json(201, ['account' => $this->describeEntry($entry), 'link' => $link->toJson()]);
     }
 
     /**
@@ -447,14 +456,14 @@ final readonly class PanelApi
     private function disable(Account $caller, string $id): array
     {
         if ($caller->id === $id) {
-            return self::json(409, ['error' => 'Dein eigenes Konto kannst du nicht sperren.']);
+            return self::json(409, ['error' => 'Deinen eigenen Zugang kannst du nicht beenden.']);
         }
         $entry = Accounts::of($this->site)->disable($id);
         if ($entry !== null) {
             Sessions::of($this->site)->endAllOf($id);
         }
 
-        return self::entry($entry);
+        return $this->entry($entry);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -463,20 +472,83 @@ final readonly class PanelApi
         try {
             $made = Accounts::of($this->site)->newLink($id);
         } catch (AccountError) {
-            return self::json(409, ['error' => 'Ein gesperrtes Konto bekommt keinen Link. Schalte es erst wieder frei.']);
+            return self::json(409, ['error' => 'Dieser Zugang ist beendet. Lass die Person erst wieder zu.']);
         }
         if ($made === null) {
-            return self::entry(null);
+            return $this->entry(null);
         }
         [$entry, $link] = $made;
 
-        return self::json(200, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+        return self::json(200, ['account' => $this->describeEntry($entry), 'link' => $link->toJson()]);
+    }
+
+    /**
+     * Lets the person of another account back in who lost their phone. It hands over the account whole, so the
+     * admin proves again who they are, as `refuseUnproven()` reads it. At once the account's password, second
+     * factors, sessions and OAuth connections are gone, and the link in the answer is the only way in. It leads
+     * to a new password, and an admin then enrolls a second factor before anything else, as after an invitation.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function recover(Request $request, Account $caller, string $id): array
+    {
+        if ($caller->id === $id) {
+            return self::json(409, ['error' => 'Deinen eigenen Zugang änderst du unter „Für dich“.']);
+        }
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $refused = $this->refuseUnproven($request, $input, $caller);
+        if ($refused !== null) {
+            return $refused;
+        }
+        try {
+            $made = Accounts::of($this->site)->recover($id, $caller->id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Diese Person hat gerade keinen Zugang, den du zurücksetzen könntest.']);
+        }
+        if ($made === null) {
+            return $this->entry(null);
+        }
+        Sessions::of($this->site)->endAllOf($id);
+        Grants::of($this->site)->endAllOf($id);
+        [$entry, $link] = $made;
+
+        return self::json(200, ['account' => $this->describeEntry($entry), 'link' => $link->toJson()]);
     }
 
     /** @return array{int, string, array<string, string>} */
-    private static function entry(?AccountEntry $entry): array
+    private function entry(?AccountEntry $entry): array
     {
-        return $entry === null ? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']) : self::json(200, ['account' => $entry->toJson()]);
+        return $entry === null ? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']) : self::json(200, ['account' => $this->describeEntry($entry)]);
+    }
+
+    /** @return array<string, mixed> the account as an admin sees it, with who recovered it once someone did */
+    private function describeEntry(AccountEntry $entry): array
+    {
+        return [
+            ...$entry->toJson(),
+            ...($entry->recovered === null ? [] : ['recovered' => ['at' => $entry->recovered['at'], 'by' => People::of($this->site)->who("user:{$entry->recovered['by']}")['name']]]),
+        ];
+    }
+
+    /**
+     * Whose link `{token}` is, so that the page it opens greets its person and says at once when the link no
+     * longer works. The token comes in the body, which no log keeps, and reading uses nothing up. Whoever holds
+     * it can set the password, so the name and address tell them nothing more.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function readLink(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $account = is_string($input->token ?? null) ? Accounts::of($this->site)->linked($input->token) : null;
+
+        return $account === null ? self::json(404, ['error' => self::LINK_INVALID]) : self::json(200, ['name' => $account->name, 'email' => $account->email]);
     }
 
     /**
@@ -502,7 +574,7 @@ final readonly class PanelApi
         try {
             $account = Accounts::of($this->site)->setPassword($token, $password, $name);
         } catch (LinkInvalid) {
-            return self::json(404, ['error' => 'Dieser Link gilt nicht mehr. Bitte frag nach einem neuen.']);
+            return self::json(404, ['error' => self::LINK_INVALID]);
         } catch (AccountError) {
             return self::json(400, ['error' => 'Das Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
         }
@@ -527,7 +599,7 @@ final readonly class PanelApi
         }
         $renamed = Accounts::of($this->site)->rename($account->id, $name);
 
-        return $renamed === null ? self::entry(null) : self::json(200, $this->describe($renamed->account, $session));
+        return $renamed === null ? $this->entry(null) : self::json(200, $this->describe($renamed->account, $session));
     }
 
     /**
@@ -738,8 +810,7 @@ final readonly class PanelApi
 
     /**
      * Whether $caller may let an Assistant publish in the name of the account. Only the account's own
-     * person may, and they prove again who they are, so a session left open is not enough: with
-     * `password`, and `code` when the account has a second factor, or with a passkey's `credential`.
+     * person may, and they prove again who they are.
      *
      * @return ?array{int, string, array<string, string>} the answer that refuses, or null when they may
      */
@@ -748,6 +819,18 @@ final readonly class PanelApi
         if ($caller->id !== $accountId) {
             return self::json(403, ['error' => 'Das Veröffentlichen erlaubt nur die Person, der der Zugang gehört.']);
         }
+
+        return $this->refuseUnproven($request, $input, $caller);
+    }
+
+    /**
+     * Whether $caller proves again who they are, so that a session left open is not enough: with `password`,
+     * and `code` when the account has a second factor, or with a passkey's `credential`.
+     *
+     * @return ?array{int, string, array<string, string>} the answer that refuses, or null when they do
+     */
+    private function refuseUnproven(Request $request, \stdClass $input, Account $caller): ?array
+    {
         if (isset($input->credential)) {
             return Passkeys::of($this->site)->logIn($input->credential)?->id === $caller->id ? null : self::json(403, ['error' => 'Mit diesem Passkey klappt die Bestätigung nicht.']);
         }
@@ -2159,7 +2242,7 @@ final readonly class PanelApi
                 return self::json(404, ['error' => 'Das gibt es bei deinem Konto nicht.']);
             }
         } catch (AccountError) {
-            return self::json(409, ['error' => 'Als Admin brauchst du einen zweiten Faktor. Richte erst einen anderen ein.']);
+            return self::json(409, ['error' => 'Du verwaltest Zugänge, deshalb bleibt mindestens ein zweiter Nachweis. Richte erst einen anderen ein.']);
         }
 
         return self::json(200, $accounts->secondFactors($account->id)->toJson());
@@ -2270,8 +2353,8 @@ final readonly class PanelApi
         }
         if (!in_array($session->stage, $stages, true)) {
             return self::json(403, ['error' => $session->stage === Stage::Enrol
-                ? 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst ein.'
-                : 'Bestätige die Anmeldung erst mit deinem zweiten Faktor.', 'code' => $session->stage->value]);
+                ? 'Du verwaltest Zugänge. Richte dafür bitte zuerst deinen zweiten Nachweis ein.'
+                : 'Bestätige die Anmeldung erst mit deinem zweiten Nachweis.', 'code' => $session->stage->value]);
         }
 
         return $then($account, $session, $id);

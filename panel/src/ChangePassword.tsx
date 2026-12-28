@@ -4,6 +4,7 @@ import * as Result from "effect/Result"
 import { type FormEvent, useContext, useState } from "react"
 import { Api } from "./Api.ts"
 import { Panel } from "./Panel.ts"
+import { Problem } from "./Problem.tsx"
 
 type State = { readonly kind: "editing"; readonly problem: string | null } | { readonly kind: "busy" } | { readonly kind: "changed" }
 
@@ -36,39 +37,25 @@ export function ChangePassword({ session }: { readonly session: Api.Session }) {
     }
   }
 
-  return (
-    <section className="card" aria-labelledby="passwort-h">
-      <header className="card-h">
-        <h1 className="card-t" id="passwort-h">
-          Passwort ändern
-        </h1>
-        <span className="card-sub">{session.account.email}</span>
-      </header>
-      {state.kind === "changed" ? (
-        <p className="card-lead" role="status">
-          Dein Passwort ist geändert. Auf allen anderen Geräten bist du jetzt abgemeldet.
-        </p>
-      ) : (
-        <form className="login" onSubmit={submit}>
-          <label className="fld">
-            <span className="fld-l">Bisheriges Passwort</span>
-            <input className="in" name="current" type="password" autoComplete="current-password" required />
-          </label>
-          <label className="fld">
-            <span className="fld-l">Neues Passwort</span>
-            <input className="in" name="password" type="password" autoComplete="new-password" minLength={12} required />
-          </label>
-          <p className="card-lead">Mindestens 12 Zeichen. Danach bist du auf allen anderen Geräten abgemeldet.</p>
-          {state.kind === "editing" && state.problem !== null && (
-            <p className="problem" role="alert">
-              <span className="problem-mk" aria-hidden="true">!</span> {state.problem}
-            </p>
-          )}
-          <button className="btn-pri" type="submit" disabled={state.kind === "busy"}>
-            Passwort ändern
-          </button>
-        </form>
-      )}
-    </section>
+  return state.kind === "changed" ? (
+    <p className="card-lead" role="status">
+      Dein Passwort ist geändert. Auf allen anderen Geräten bist du jetzt abgemeldet.
+    </p>
+  ) : (
+    <form className="login" onSubmit={submit}>
+      <label className="fld">
+        <span className="fld-l">Bisheriges Passwort</span>
+        <input className="in" name="current" type="password" autoComplete="current-password" required />
+      </label>
+      <label className="fld">
+        <span className="fld-l">Neues Passwort</span>
+        <input className="in" name="password" type="password" autoComplete="new-password" minLength={12} required />
+      </label>
+      <p className="card-lead">Mindestens 12 Zeichen. Danach bist du auf allen anderen Geräten abgemeldet.</p>
+      <Problem problem={state.kind === "editing" ? state.problem : null} />
+      <button className="btn-pri" type="submit" disabled={state.kind === "busy"}>
+        Passwort ändern
+      </button>
+    </form>
   )
 }

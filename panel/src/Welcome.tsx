@@ -1,21 +1,41 @@
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
-import { type FormEvent, useContext, useState } from "react"
+import { type FormEvent, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
+import { useSiteName } from "./Brand.tsx"
 import { NameField } from "./OwnName.tsx"
 import { Panel } from "./Panel.ts"
+import { People } from "./People.ts"
+import { Problem } from "./Problem.tsx"
 
-const wording = {
-  welcome: { title: "Willkommen bei Leporello", lead: "Leg ein Passwort fest, mit dem du dich ab jetzt anmeldest. Es braucht mindestens 12 Zeichen." },
-  reset: { title: "Neues Passwort", lead: "Leg ein neues Passwort fest. Es braucht mindestens 12 Zeichen. Danach bist du überall sonst abgemeldet." },
-} as const
+type Link =
+  | { readonly kind: "reading" }
+  | { readonly kind: "open"; readonly name: string | null; readonly email: string }
+  /** Used, run out or replaced by a newer one. */
+  | { readonly kind: "void" }
+  | { readonly kind: "unread" }
 
-/** Where a password link lands, an admin's invitation or a reset mail's: its person sets a password and is logged in. */
-export function Welcome({ token, kind }: { readonly token: string; readonly kind: keyof typeof wording }) {
+const OFFLINE = "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal."
+
+/** Where a password link lands, from an admin's sheet or a reset mail: its person sets a password and is logged in. */
+export function Welcome({ token, kind }: { readonly token: string; readonly kind: "welcome" | "reset" }) {
   const registry = useContext(RegistryContext)
+  const siteName = useSiteName([])
+  const [link, setLink] = useState<Link>({ kind: "reading" })
+  const [shown, setShown] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+
+  useEffect(() => {
+    let here = true
+    void Effect.runPromise(Effect.result(Api.linkOwner(token))).then((result) => {
+      if (here) setLink(Result.isSuccess(result) ? { kind: "open", ...result.success } : { kind: result.failure._tag === "Api.Refused" && result.failure.status === 404 ? "void" : "unread" })
+    })
+    return () => {
+      here = false
+    }
+  }, [token])
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -31,32 +51,65 @@ export function Welcome({ token, kind }: { readonly token: string; readonly kind
       return window.location.replace("#/")
     }
     switch (result.failure._tag) {
-      case "Api.Unauthorized":
       case "Api.Refused":
+        // Used on another device, say, since the page opened.
+        return result.failure.status === 404 ? setLink({ kind: "void" }) : setProblem(result.failure.message)
+      case "Api.Unauthorized":
         return setProblem(result.failure.message)
       case "Api.Invalid":
       case "Api.Stale":
       case "Api.Conflicted":
       case "Api.Offline":
-        return setProblem("Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
+        return setProblem(OFFLINE)
     }
   }
 
+  if (link.kind === "reading") return <main className="mat mat-login" aria-busy="true" />
+  if (link.kind === "unread")
+    return (
+      <main className="mat mat-login">
+        <div className="card login">
+          <Problem problem={OFFLINE} />
+          <button className="btn-pri" type="button" onClick={() => window.location.reload()}>
+            Noch einmal versuchen
+          </button>
+        </div>
+      </main>
+    )
+  if (link.kind === "void")
+    return (
+      <main className="mat mat-login">
+        <div className="card login" role="alert">
+          <h1 className="card-t">Dieser Link gilt nicht mehr</h1>
+          <p className="card-lead">Er geht nur einmal und nur für kurze Zeit. Hast du dein Passwort damit schon festgelegt, melde dich einfach an. Sonst bitte um einen neuen.</p>
+          <a className="login-x" href="#/">
+            Zur Anmeldung
+          </a>
+        </div>
+      </main>
+    )
+  const called = link.name === null ? "" : `, ${People.called(link.name)}`
   return (
     <main className="mat mat-login">
       <form className="card login" onSubmit={submit}>
-        <h1 className="card-t">{wording[kind].title}</h1>
-        {kind === "welcome" && <NameField />}
-        <p className="card-lead">{wording[kind].lead}</p>
+        <h1 className="card-t">{kind === "welcome" ? `Willkommen${called}` : `Neues Passwort${called === "" ? "" : ` für ${link.name}`}`}</h1>
+        <p className="card-lead">
+          {kind === "welcome" ? `Hier bearbeitest du die Website „${siteName}“. Leg dafür ein Passwort fest.` : "Leg ein neues Passwort fest. Danach bist du auf allen anderen Geräten abgemeldet."}
+        </p>
+        {kind === "welcome" && <NameField name={link.name} />}
         <label className="fld">
-          <span className="fld-l">Neues Passwort</span>
-          <input className="in" name="password" type="password" autoComplete="new-password" minLength={12} required />
+          <span className="fld-l">Damit meldest du dich an</span>
+          <input className="in" name="email" type="email" autoComplete="username" readOnly value={link.email} />
         </label>
-        {problem !== null && (
-          <p className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {problem}
-          </p>
-        )}
+        <label className="fld">
+          <span className="fld-l">Neues Passwort, mindestens 12 Zeichen</span>
+          <input className="in" name="password" type={shown ? "text" : "password"} autoComplete="new-password" autoCapitalize="none" spellCheck={false} minLength={12} required />
+        </label>
+        <label className="show">
+          <input type="checkbox" checked={shown} onChange={(event) => setShown(event.currentTarget.checked)} />
+          Passwort anzeigen
+        </label>
+        <Problem problem={problem} />
         <button className="btn-pri" type="submit" disabled={busy}>
           Passwort speichern
         </button>

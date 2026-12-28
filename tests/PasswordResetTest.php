@@ -127,6 +127,17 @@ final class PasswordResetTest extends TestCase
         self::assertSame([self::EMAIL], $mail['to'], 'Only the active account gets mail; a disabled one gets none.');
     }
 
+    public function testAnyoneMayAskWhetherTheSiteMailsLinksAndHearsNothingOfAnyAccount(): void
+    {
+        $this->configure(['smtp' => null]);
+        $without = $this->request('GET', '/panel/api/password/reset', []);
+        self::assertSame([200, ['mail' => false]], [$without['status'], self::decode($without['body'])]);
+        self::assertSame(202, $this->askForReset(self::EMAIL)['status'], 'Asking anyway gets the answer it always got.');
+
+        $this->startMailbox();
+        self::assertSame(['mail' => true], self::decode($this->request('GET', '/panel/api/password/reset', [])['body']));
+    }
+
     public function testAskingForAResetLeavesAnInviteAlone(): void
     {
         $anna = $this->logIn(self::EMAIL, self::PASSWORD);

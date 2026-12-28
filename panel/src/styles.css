@@ -686,15 +686,6 @@ a {
   color: var(--c-mute);
 }
 
-.own-name {
-  width: min(360px, 100%);
-  margin-bottom: 28px;
-}
-
-.own-name [role="status"] {
-  margin: 10px 0 0;
-}
-
 .login .btn-pri {
   justify-self: start;
   margin-top: 8px;
@@ -2126,64 +2117,12 @@ fieldset.img > legend {
   }
 }
 
-/* ---------- Konten ---------- */
-
 .card-lead {
   color: var(--c-mute);
   margin: 0 0 14px;
 }
 
-.acc-list {
-  list-style: none;
-  margin: 0 0 20px;
-  padding: 0;
-}
-
-.acc {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--c-line);
-}
-
-.acc-mail {
-  flex: 1 1 200px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.acc-meta {
-  display: inline-flex;
-  gap: 12px;
-  color: var(--c-mute);
-  font-size: calc(12.5px + var(--up));
-}
-
-.acc-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Hollow when disabled, filled when invited, ringed when active: the shape tells them apart too. */
-.acc-state[data-state="active"] .dot {
-  background: var(--c-ok);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-ok) 25%, transparent);
-}
-
-.acc-state[data-state="invited"] .dot {
-  background: var(--c-edit);
-  box-shadow: none;
-}
-
-.acc-acts {
-  display: inline-flex;
-  gap: 6px;
-  margin-left: auto;
-}
-
+/* A new secret, the one time it shows (Assistenten.tsx). */
 .acc-link {
   margin: 0 0 20px;
   padding: 12px 14px;
@@ -2193,6 +2132,13 @@ fieldset.img > legend {
 }
 
 .acc-link .in {
+  font-size: calc(12.5px + var(--up));
+}
+
+.acc-meta {
+  display: inline-flex;
+  gap: 12px;
+  color: var(--c-mute);
   font-size: calc(12.5px + var(--up));
 }
 
@@ -3407,17 +3353,11 @@ dl.vs-times dd {
 .ast .tgl input:disabled {
   cursor: default;
 }
-.ast-confirm {
+.ast > .proof {
   padding: 12px 14px;
   border-left: 2px solid var(--c-ink);
   background: var(--c-bg);
   animation: fade-in var(--fade);
-}
-.ast-confirm .problem {
-  margin: 0 0 12px;
-}
-.ast-confirm .ast-acts {
-  justify-content: flex-start;
 }
 .ast-others {
   margin-top: 28px;

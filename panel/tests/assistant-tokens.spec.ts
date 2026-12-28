@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, openSetting, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openOwn, openSetting, PASSWORD, type Site, test } from "./site.ts"
 
 // The screen KI-Assistenten: a person makes an Assistant token, sees it once, lets it publish after
 // confirming who they are, sees its last use and revokes it. An admin also sees everyone else's.
@@ -176,16 +176,16 @@ test("a passkey lets a token publish, no password typed", async ({ page, site })
   })
   await site.createEditor(BEN, BENS_PASSWORD)
   await logIn(page, site, BEN, BENS_PASSWORD)
-  await openSetting(page, "Name und Anmeldung")
-  await page.getByRole("button", { name: "Passkey hinzufügen" }).click()
-  await expect(page.getByText("Passkey für localhost")).toBeVisible()
+  await openOwn(page, "Gesicht, Fingerabdruck und App")
+  await page.getByRole("button", { name: "Dieses Gerät einrichten" }).click()
+  await expect(page.getByRole("list", { name: "Deine Geräte" })).toBeVisible()
   await openAssistants(page)
   await create(page, "Bens Claude")
 
   const may = page.getByRole("switch", { name: "Bens Claude darf veröffentlichen" })
   await may.click()
-  await expect(page.getByRole("button", { name: "Mit Passkey bestätigen" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Mit Gesicht, Fingerabdruck oder PIN" })).toBeVisible()
   await expect(page.getByLabel("Dein Passwort"), "With a passkey as the second factor, the password alone is not enough.").toHaveCount(0)
-  await page.getByRole("button", { name: "Mit Passkey bestätigen" }).click()
+  await page.getByRole("button", { name: "Mit Gesicht, Fingerabdruck oder PIN" }).click()
   await expect(may).toBeChecked()
 })

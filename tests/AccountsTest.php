@@ -112,6 +112,46 @@ final class AccountsTest extends TestCase
         self::assertSame(0700, fileperms("$this->site/storage") & 0777, 'So is one that a command makes first.');
     }
 
+    public function testAnInvitationCarriesTheNameTheAdminGaveUntilItsPersonSaysAnother(): void
+    {
+        self::assertSame(400, $this->api('POST', 'accounts', ['email' => self::BEN, 'name' => "Ben\nOtto"])['status']);
+        self::assertSame(400, $this->api('POST', 'accounts', ['email' => self::BEN, 'name' => 7])['status']);
+        $created = self::decode($this->api('POST', 'accounts', ['email' => self::BEN, 'name' => ' Ben Otto '])['body']);
+        self::assertSame('Ben Otto', self::array($created['account'] ?? null)['name'] ?? null);
+        $token = self::string(self::array($created['link'] ?? null)['token'] ?? null);
+
+        $set = $this->request('POST', '/panel/api/password', ['Content-Type' => 'application/json'], (string) json_encode(['token' => $token, 'password' => self::BENS_PASSWORD, 'name' => 'Ben O.']));
+
+        self::assertSame('Ben O.', self::array(self::decode($set['body'])['account'] ?? null)['name'] ?? null, $set['body']);
+    }
+
+    public function testALinkTellsWhoseItIsAndReadingItUsesNothingUp(): void
+    {
+        $created = self::decode($this->api('POST', 'accounts', ['email' => self::BEN, 'name' => 'Ben Otto'])['body']);
+        $id = self::string(self::array($created['account'] ?? null)['id'] ?? null);
+        $token = self::string(self::array($created['link'] ?? null)['token'] ?? null);
+        $before = $this->storageBytes();
+
+        foreach (['first', 'second'] as $time) {
+            $read = $this->readLink($token);
+            self::assertSame([200, ['name' => 'Ben Otto', 'email' => self::BEN]], [$read['status'], self::decode($read['body'])], $time);
+            self::assertArrayNotHasKey('set-cookie', $read['headers'], 'Reading logs no one in.');
+        }
+        self::assertSame($before, $this->storageBytes());
+        self::assertStringNotContainsString($token, (string) file_get_contents($this->serverLogFile()), 'The token is in no log.');
+        self::assertSame(415, $this->request('POST', '/panel/api/password/link', ['Content-Type' => 'text/plain'], (string) json_encode(['token' => $token]))['status']);
+
+        self::assertSame(200, $this->setPassword($token, self::BENS_PASSWORD)['status']);
+        $voided = self::string(self::array(self::decode($this->api('POST', "accounts/$id/link")['body'])['link'] ?? null)['token'] ?? null);
+        $this->api('POST', "accounts/$id/disable");
+        $answers = [];
+        foreach (['used' => $token, 'voided' => $voided, 'unknown' => str_repeat('A', 43), 'empty' => '', 'no string' => 7] as $kind => $sent) {
+            $answer = $this->readLink($sent);
+            $answers[$kind] = [$answer['status'], $answer['body']];
+        }
+        self::assertSame(array_fill_keys(array_keys($answers), [404, '{"error":"Dieser Link gilt nicht mehr. Bitte frag nach einem neuen."}']), $answers, 'Every link that does not work gets one answer.');
+    }
+
     public function testNoEmailIsEverAFileName(): void
     {
         $this->createEditor($this->anna, self::BEN, self::BENS_PASSWORD);
@@ -320,6 +360,7 @@ final class AccountsTest extends TestCase
         yield 'disable an account' => ['POST', 'accounts/{other}/disable'];
         yield 'enable an account' => ['POST', 'accounts/{other}/enable'];
         yield 'new link' => ['POST', 'accounts/{other}/link'];
+        yield 'recover an account' => ['POST', 'accounts/{other}/recover'];
         yield "list another account's tokens" => ['GET', 'accounts/{other}/tokens'];
         yield 'create a token for another account' => ['POST', 'accounts/{other}/tokens'];
         yield "revoke another account's token" => ['DELETE', 'accounts/{other}/tokens/{token}'];
@@ -383,6 +424,12 @@ final class AccountsTest extends TestCase
             }
         }
         self::fail("The list has no account $id.");
+    }
+
+    /** @return array{status: int, headers: array<string, string>, body: string} */
+    private function readLink(mixed $token): array
+    {
+        return $this->request('POST', '/panel/api/password/link', ['Content-Type' => 'application/json'], (string) json_encode(['token' => $token]));
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

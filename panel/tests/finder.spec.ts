@@ -72,6 +72,18 @@ for (const width of [1440, 390]) {
       await expect(hits(page).filter({ hasText: "Neuer Termin" })).toBeVisible()
     })
 
+    test("whoever needs help to get in is found by what happened to them", async ({ page, site }) => {
+      await logIn(page, site)
+      await search(page, "handy verloren")
+      await hits(page).filter({ hasText: "Team" }).first().click()
+      await expect(page.getByRole("heading", { level: 1, name: "Team", exact: true })).toBeVisible()
+
+      await page.goto(`${site.url}/panel/#/`)
+      await search(page, "kennwort")
+      await hits(page).filter({ hasText: "Passwort ändern" }).click()
+      await expect(page.getByLabel("Bisheriges Passwort")).toBeVisible()
+    })
+
     test("the Page of exactly that name comes first, with where it lies, and the rest of a long group on request", async ({ page, site }) => {
       await logIn(page, site)
       await search(page, "Klasse 7b")

@@ -90,9 +90,11 @@ const AccountEntry = Schema.Struct({
   role: Schema.Literals(["admin", "editor"]),
   status: Schema.Literals(["invited", "active", "disabled"]),
   createdAt: Schema.NullOr(Schema.String),
+  /** When an admin last let the person back in after a lost phone, and that admin's name. */
+  recovered: Schema.optionalKey(Schema.Struct({ at: Schema.String, by: Schema.String })),
   ...Named,
 })
-/** An account as the admin's Konten screen shows it. */
+/** An account as the admin's Team screen shows it. */
 export interface AccountEntry extends Schema.Schema.Type<typeof AccountEntry> {}
 
 const Link = Schema.Struct({ token: Schema.String, expiresAt: Schema.String })
@@ -437,6 +439,16 @@ export const setPassword = (body: { readonly token: string; readonly password: s
 export const rename = (options: { readonly csrf: string; readonly name: string }) =>
   send("PUT", "account/name", { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(Session)))
 
+/** Whose one-time link `token` is. Reading it uses nothing up. */
+export const linkOwner = (token: string) =>
+  send("POST", "password/link", { body: { token } }).pipe(Effect.flatMap(decode(Schema.Struct({ name: Schema.NullOr(Schema.String), email: Schema.String }))))
+
+/** Whether the Site can mail a reset link at all. */
+export const mailsResets = send("GET", "password/reset").pipe(
+  Effect.flatMap(decode(Schema.Struct({ mail: Schema.Boolean }))),
+  Effect.map((answer) => answer.mail),
+)
+
 /** Asks for a reset mail. The answer is the same whether an account has the address or not. */
 export const requestReset = (email: string) => send("POST", "password/reset", { body: { email } }).pipe(Effect.flatMap(decode(Schema.Null)), Effect.asVoid)
 
@@ -449,11 +461,18 @@ export const accounts = send("GET", "accounts").pipe(
   Effect.map((answer) => answer.accounts),
 )
 
-export const createAccount = (options: { readonly csrf: string; readonly email: string; readonly role: AccountEntry["role"] }) =>
-  send("POST", "accounts", { csrf: options.csrf, body: { email: options.email, role: options.role } }).pipe(Effect.flatMap(decode(AccountWithLink)))
+export const createAccount = (options: { readonly csrf: string; readonly name: string; readonly email: string; readonly role: AccountEntry["role"] }) =>
+  send("POST", "accounts", { csrf: options.csrf, body: { name: options.name, email: options.email, role: options.role } }).pipe(Effect.flatMap(decode(AccountWithLink)))
 
 export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
   send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+/** Who is logged in proves again who they are: with the password, and the code if the account has one, or with a passkey. */
+export type Proof = { readonly password: string; readonly code?: string } | { readonly credential: unknown }
+
+/** Lets someone back in who lost their phone: all they logged in with is gone at once, and the link is the only way in. */
+export const recover = (options: { readonly csrf: string; readonly account: string; readonly proof: Proof }) =>
+  send("POST", `accounts/${options.account}/recover`, { csrf: options.csrf, body: options.proof }).pipe(Effect.flatMap(decode(AccountWithLink)))
 
 /** Disabling also ends every session of the account on the server. */
 export const setDisabled = (options: { readonly csrf: string; readonly account: string; readonly disabled: boolean }) =>
@@ -1029,11 +1048,8 @@ export const assistantTokens = (account: string) =>
 export const createAssistantToken = (options: { readonly csrf: string; readonly account: string; readonly name: string }) =>
   send("POST", `accounts/${options.account}/tokens`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(NewAssistantToken)))
 
-/** Switching publishing on takes proof of who asks: the password with the code, if the account has one, or a passkey. */
-export type PublishSwitch =
-  | { readonly publish: false }
-  | { readonly publish: true; readonly password: string; readonly code?: string }
-  | { readonly publish: true; readonly credential: unknown }
+/** Switching publishing on takes proof of who asks. */
+export type PublishSwitch = { readonly publish: false } | ({ readonly publish: true } & Proof)
 
 export const switchPublish = (options: { readonly csrf: string; readonly account: string; readonly id: string; readonly change: PublishSwitch }) =>
   send("PUT", `accounts/${options.account}/tokens/${options.id}`, { csrf: options.csrf, body: options.change }).pipe(

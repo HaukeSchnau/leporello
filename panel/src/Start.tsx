@@ -12,6 +12,7 @@ import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import type { Nav } from "./Nav.ts"
 import { PageTree } from "./PageTree.ts"
+import { People } from "./People.ts"
 import { tabsOf } from "./Rail.tsx"
 import { Picture, Row } from "./Row.tsx"
 import { Schedule } from "./Schedule.ts"
@@ -22,12 +23,6 @@ import { openAtom as proposalsAtom, refreshOpen } from "./Vorschlag.tsx"
 
 /** Who changed what last, kept so that coming back shows it at once. */
 const recentAtom = Atom.make<ReadonlyArray<Api.HistoryEntry> | null>(null).pipe(Atom.keepAlive)
-
-/** What someone is called in a greeting: the first name, or all of it when it starts with a form of address. */
-const called = (name: string): string => {
-  const [first = name] = name.trim().split(/\s+/)
-  return /^(?:Frau|Herr)$|\.$/.test(first) ? name.trim() : first
-}
 
 const greeting = (hour: number): string => (hour >= 5 && hour < 11 ? "Guten Morgen" : hour >= 11 && hour < 18 ? "Guten Tag" : "Guten Abend")
 
@@ -109,7 +104,7 @@ export function Start(props: Nav.Loaded & {
                 <Row
                   key={`${entry.at} ${entry.record ?? i}`}
                   href={entry.record === null || entry.deleted === true ? null : file ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`}
-                  lead={<span className="who" aria-hidden="true">{entry.who.name.split(/\s+/).map((part) => part.slice(0, 1)).slice(0, 2).join("").toUpperCase()}</span>}
+                  lead={<span className="who" aria-hidden="true">{People.initials(entry.who.name)}</span>}
                   title={entry.title}
                   detail={`${who}: ${entry.what}, ${Days.ago(entry.at)}`}
                 />
@@ -126,7 +121,7 @@ export function Start(props: Nav.Loaded & {
       {props.narrow && props.brand}
       <h1>
         {greeting(hour)}
-        {name === null || name === "" ? "" : `, ${called(name)}`}. Was steht an?
+        {name === null || name === "" ? "" : `, ${People.called(name)}`}. Was steht an?
       </h1>
       <ul className="tasks" aria-label="Was steht an?">
         {nav.areas.map((area) => (

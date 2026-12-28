@@ -18,7 +18,7 @@ use Leporello\TestHooks;
  * hands its person a one-time password link, whose hash the account's file keeps until it is used.
  *
  * An account is `invited` until its person sets a password, then `active`, and `disabled` from the
- * moment an admin disables it until an admin enables it again.
+ * moment an admin disables it until an admin enables it again. One an admin recovered is `invited` again.
  */
 final readonly class Accounts
 {
@@ -41,6 +41,8 @@ final readonly class Accounts
      */
     private const string DUMMY_ARGON2ID = '$argon2id$v=19$m=19456,t=2,p=1$YVhZZWFoejlvcmYwV1BCYw$7AacA15qDO63urJeLkf79xiJ7PKI5B4e7mCkQ6eF2es';
     private const string DUMMY_BCRYPT = '$2y$12$2ZXDYkn3MvgZvWt4Qu51IuqrIM.zq8KizWMakxU8JrFwL.pY6cQvW';
+
+    private const array WITHOUT_FACTORS = ['totp' => null, 'passkeys' => []];
 
     private string $setupFile;
 
@@ -115,14 +117,15 @@ final readonly class Accounts
      * A new account, without a password until its person uses the link.
      *
      * @param 'admin'|'editor' $role
+     * @param ?string $name what the admin calls the person, until they say it themselves
      * @return array{AccountEntry, PasswordLink}
      * @throws AccountError when the address is no address or already has an account
      */
-    public function invite(string $email, string $role): array
+    public function invite(string $email, string $role, ?string $name = null): array
     {
         $email = self::address($email);
 
-        return $this->locked(function () use ($email, $role): array {
+        return $this->locked(function () use ($email, $role, $name): array {
             foreach ($this->all() as $record) {
                 if ($record->email === $email) {
                     throw new AccountTaken('This address already has an account.');
@@ -133,6 +136,7 @@ final readonly class Accounts
                 'id' => Ids::new('us'),
                 'email' => $email,
                 'role' => $role,
+                'name' => $name,
                 'passwordHash' => null,
                 'createdAt' => TestHooks::now(),
                 'disabledAt' => null,
@@ -185,6 +189,30 @@ final readonly class Accounts
             }
 
             return (object) [...(array) $record, 'passwordLink' => $link->stored(), 'resetLink' => null];
+        });
+
+        return $entry === null ? null : [$entry, $link];
+    }
+
+    /**
+     * Takes from the active account everything it logs in with, its password and its second factors, and
+     * gives it a new password link, for a person whose phone is gone. From here on the link is the only way in.
+     * Both go at once: with the factors gone and the password still good, whoever knows the password could
+     * set up a second factor of their own. Its sessions are the caller's to end.
+     *
+     * @param string $by the ID of the admin who does it, which the account keeps for the others to see
+     * @return ?array{AccountEntry, PasswordLink} null when there is no such account
+     * @throws AccountError for an account that is not active
+     */
+    public function recover(string $id, string $by): ?array
+    {
+        $link = PasswordLink::mint(self::LINK_SECONDS);
+        $entry = $this->change($id, static function (\stdClass $record) use ($link, $by): \stdClass {
+            if (self::status($record) !== 'active') {
+                throw new AccountError('Only an active account has something to recover.');
+            }
+
+            return (object) [...(array) $record, ...self::WITHOUT_FACTORS, 'passwordHash' => null, 'passwordLink' => $link->stored(), 'resetLink' => null, 'recovered' => (object) ['at' => TestHooks::now(), 'by' => $by]];
         });
 
         return $entry === null ? null : [$entry, $link];
@@ -251,8 +279,18 @@ final readonly class Accounts
         return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'name' => $name]);
     }
 
+    /** The account whose open link $token is, or null when no open link is: unknown, used, expired or voided. */
+    public function linked(string $token): ?Account
+    {
+        $record = $this->recordOfLink($token);
+
+        return $record === null ? null : self::account($record);
+    }
+
     /**
-     * Sets the password of the account whose open link $token is, and voids its links.
+     * Sets the password of the account whose open link $token is, and voids its links. An account without a
+     * password has no second factor either: one that a request still under way added while an admin
+     * recovered the account goes here.
      *
      * @param ?string $name what its person wants to be called, null to leave that as it is
      * @throws AccountError for a password outside the rules
@@ -261,19 +299,33 @@ final readonly class Accounts
     public function setPassword(string $token, string $password, ?string $name = null): Account
     {
         self::refuseBadPassword($password);
-        $hash = PasswordLink::hash($token);
 
-        return $this->locked(function () use ($hash, $password, $name): Account {
-            foreach ($this->all() as $record) {
-                if ((PasswordLink::opens($record->passwordLink ?? null, $hash) || PasswordLink::opens($record->resetLink ?? null, $hash)) && !is_string($record->disabledAt ?? null)) {
-                    $record = (object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null, ...($name === null ? [] : ['name' => $name])];
-                    $this->write($record);
+        return $this->locked(function () use ($token, $password, $name): Account {
+            $record = $this->recordOfLink($token) ?? throw new LinkInvalid('No open password link has this token.');
+            $record = (object) [
+                ...(array) $record,
+                ...(self::status($record) === 'invited' ? self::WITHOUT_FACTORS : []),
+                'passwordHash' => password_hash($password, ...self::algorithm()),
+                'passwordLink' => null,
+                'resetLink' => null,
+                ...($name === null ? [] : ['name' => $name]),
+            ];
+            $this->write($record);
 
-                    return self::account($record);
-                }
-            }
-            throw new LinkInvalid('No open password link has this token.');
+            return self::account($record);
         });
+    }
+
+    private function recordOfLink(string $token): ?\stdClass
+    {
+        $hash = PasswordLink::hash($token);
+        foreach ($this->all() as $record) {
+            if ((PasswordLink::opens($record->passwordLink ?? null, $hash) || PasswordLink::opens($record->resetLink ?? null, $hash)) && !is_string($record->disabledAt ?? null)) {
+                return $record;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -511,7 +563,14 @@ final readonly class Accounts
 
     private static function entry(\stdClass $record): AccountEntry
     {
-        return new AccountEntry(self::account($record), self::status($record), is_string($record->createdAt ?? null) ? $record->createdAt : null);
+        $recovered = $record->recovered ?? null;
+
+        return new AccountEntry(
+            self::account($record),
+            self::status($record),
+            is_string($record->createdAt ?? null) ? $record->createdAt : null,
+            $recovered instanceof \stdClass && is_string($recovered->at ?? null) && is_string($recovered->by ?? null) ? ['at' => $recovered->at, 'by' => $recovered->by] : null,
+        );
     }
 
     /** @throws AccountError */

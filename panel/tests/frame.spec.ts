@@ -199,10 +199,15 @@ for (const width of [1440, 390]) {
 
       test("the addresses that mails and Assistants link to still open their screens", async ({ page, site }) => {
         await logIn(page, site)
-        for (const [hash, heading] of [["medien", "Fotos"], ["nachrichten", "Anfragen"], ["geplant", "Geplante Änderungen"], ["seiten/neu", "Neue Seite"], ["konten", "Team"], ["server", "Technik"], ["anmeldung", "Name und Anmeldung"], ["passwort", "Passwort ändern"], ["assistenten", "KI-Assistenten"], [`seiten/${KURS}`, "Brotbackkurs"]] as const) {
+        for (const [hash, heading] of [["medien", "Fotos"], ["nachrichten", "Anfragen"], ["geplant", "Geplante Änderungen"], ["seiten/neu", "Neue Seite"], ["konten", "Team"], ["server", "Technik"], ["anmeldung", "Team und Zugang"], ["passwort", "Team und Zugang"], ["assistenten", "KI-Assistenten"], [`seiten/${KURS}`, "Brotbackkurs"]] as const) {
           await page.goto(`${site.url}/panel/#/${hash}`)
           await expect(main(page).getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible()
         }
+        await page.goto(`${site.url}/panel/#/passwort`)
+        await expect(main(page).getByLabel("Bisheriges Passwort")).toBeVisible()
+        await page.goto(`${site.url}/panel/#/anmeldung`)
+        await expect(main(page).getByRole("heading", { name: "Authenticator-App" })).toBeVisible()
+        await expect(main(page).getByLabel("Bisheriges Passwort")).toHaveCount(0)
       })
     })
   })

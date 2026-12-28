@@ -80,7 +80,7 @@ const settle = async (
     case "Api.Refused":
       return registry.set(authAtom, { kind: "out", message: result.failure.message })
     case "Passkey.Cancelled":
-      return registry.set(authAtom, { kind: "out", message: "Die Anmeldung mit dem Passkey ist nicht zustande gekommen." })
+      return registry.set(authAtom, { kind: "out", message: "Das Gerät hat nichts bestätigt. Melde dich mit deinem Passwort an, wenn du es hier noch nicht eingerichtet hast." })
     case "Api.Invalid":
       return registry.set(authAtom, { kind: "out", message: "Der Server hat die Anmeldung nicht angenommen." })
     case "Api.Stale":
