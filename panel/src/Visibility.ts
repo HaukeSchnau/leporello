@@ -47,6 +47,9 @@ export const choices = (template: Dump.Template | undefined): ReadonlyArray<Choi
 
 /** What the list of Pages says beside one that not everybody finds. */
 export const mark = (page: Api.PageSummary): string | undefined =>
-  page.path === PageTree.MISSING ? undefined : page.status === "unlisted" ? label("unlisted") : page.status === "draft" ? "Nicht online" : page.inMenu === false ? NOT_IN_MENU : undefined
+  page.path === PageTree.MISSING ? undefined : page.status === "unlisted" ? label("unlisted") : page.status === "draft" ? "Nicht online" : page.inMenu === false ? `${NOT_IN_MENU}${cardOf(page)}` : undefined
+
+/** What an overview shows of a Page that the menu lacks, where the Site has a switch for that. A Page at the top has no overview above it. */
+const cardOf = (page: Api.PageSummary): string => (page.hasCard === undefined || PageTree.parent(page.path) === null ? "" : page.hasCard ? ", nur als Karte" : ", keine Karte")
 
 export * as Visibility from "./Visibility.ts"

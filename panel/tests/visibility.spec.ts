@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
       const schema = "releases/test/site/schema.php"
       await site.write(
         schema,
-        (await site.read(schema)).replace("Template::make('termin', 'Termin')->fields(", "Template::make('termin', 'Termin')->menuField('nurListe', hides: true)->fields(Toggle::make('nurListe', 'Nur in Listen, nicht im Menü')->help('Am Rand steht sie weiter.'),"),
+        (await site.read(schema)).replace("Template::make('termin', 'Termin')->fields(", "Template::make('termin', 'Termin')->menuField('nurListe', hides: true)->cardField('karte')->fields(Toggle::make('karte', 'Karte zeigen')->default(true)->setting(), Toggle::make('nurListe', 'Nur in Listen, nicht im Menü')->help('Am Rand steht sie weiter.'),"),
       )
       await logIn(page, site)
       await openPage(page, "Brotbackkurs")
@@ -149,7 +149,17 @@ for (const width of [1440, 390]) {
       await home(page)
       await openPage(page, "Startseite")
       await home(page)
-      await expect(page.getByRole("main").getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Nicht im Menü")
+      await expect(page.getByRole("main").getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Nicht im Menü, keine Karte")
+
+      await openPage(page, "Brotbackkurs")
+      await openSettings(page)
+      await card(page).getByRole("switch", { name: "Karte zeigen" }).check()
+      await publish(page).click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      await home(page)
+      await openPage(page, "Startseite")
+      await home(page)
+      await expect(page.getByRole("main").getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Nicht im Menü, nur als Karte")
     })
 
     test("the panel says that the Pages below stay online, and the start page has nothing to settle", async ({ page, site }) => {

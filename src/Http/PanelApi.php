@@ -1057,8 +1057,9 @@ final readonly class PanelApi
             $date = $listedBy === null ? [] : ['date' => $page->field($listedBy)];
 
             $inMenu = $schema->template($page->template)?->isInMenu($page);
+            $hasCard = $schema->template($page->template)?->hasCard($page);
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + ($inMenu === null ? [] : ['inMenu' => $inMenu]) + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + ($inMenu === null ? [] : ['inMenu' => $inMenu]) + ($hasCard === null ? [] : ['hasCard' => $hasCard]) + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];

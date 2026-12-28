@@ -52,7 +52,7 @@ final class AreasTest extends TestCase
                         Date::make('start', 'Beginn')->required()->withTime(optional: true),
                         Date::make('ende', 'Ende')->withTime(optional: true),
                     ),
-                    Template::make('liste', 'Liste')->filteredBy('neuigkeit', 'stufe')->menuField('ohneMenue', hides: true)->fields($titel(), Toggle::make('ohneMenue', 'Nicht im Menü')),
+                    Template::make('liste', 'Liste')->filteredBy('neuigkeit', 'stufe')->menuField('ohneMenue', hides: true)->cardField('karte')->fields($titel(), Toggle::make('ohneMenue', 'Nicht im Menü'), Toggle::make('karte', 'Karte zeigen')),
             PHP, (string) file_get_contents($schema)));
         foreach (['neuigkeit', 'fest', 'liste'] as $template) {
             file_put_contents($this->release() . "/site/templates/$template.php", '<h1><?= $page->title ?></h1>');
@@ -95,14 +95,16 @@ final class AreasTest extends TestCase
         self::assertSame(['until' => '2027-02-11T18:00'], $this->listed('pg_01JFQ9SPRECHTAG00000000000'));
     }
 
-    public function testAPageSaysWhetherTheMenuHasItWhereASwitchDecidesThat(): void
+    public function testAPageSaysWhetherTheMenuAndTheOverviewHaveItWhereASwitchDecidesThat(): void
     {
         $this->page('drin', 'pg_01JFQ9DR1N0000000000000000', 'liste', ['title' => 'Drin']);
-        $this->page('fehlt', 'pg_01JFQ9FEH1T000000000000000', 'liste', ['title' => 'Fehlt', 'ohneMenue' => true]);
+        $this->page('fehlt', 'pg_01JFQ9FEH1T000000000000000', 'liste', ['title' => 'Fehlt', 'ohneMenue' => true, 'karte' => true]);
         $inMenu = array_column($this->pages(), 'inMenu', 'id');
+        $hasCard = array_column($this->pages(), 'hasCard', 'id');
 
         self::assertSame([true, false], [$inMenu['pg_01JFQ9DR1N0000000000000000'], $inMenu['pg_01JFQ9FEH1T000000000000000']]);
-        self::assertArrayNotHasKey(self::KURS, $inMenu, 'Its Template has no switch.');
+        self::assertSame([false, true], [$hasCard['pg_01JFQ9DR1N0000000000000000'], $hasCard['pg_01JFQ9FEH1T000000000000000']]);
+        self::assertArrayNotHasKey(self::KURS, $inMenu + $hasCard, 'Its Template has no switch.');
     }
 
     public function testEveryoneSeesTheDraftsOfAllAndWhoseTheyAre(): void
