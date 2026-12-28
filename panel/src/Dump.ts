@@ -251,6 +251,18 @@ export interface Tone extends Schema.Schema.Type<typeof Tone> {}
 /** The Kit: the Site's Section types by name. */
 export type Kit = Readonly<Record<string, SectionType>>
 
+const Cut = { label: Schema.String, ratio: Schema.Tuple([Schema.Number, Schema.Number]) }
+const Crop = Schema.Struct({ ...Cut, phone: Schema.optionalKey(Schema.Struct(Cut)) })
+
+/** A shape a photo is cut to, as wide and high as `ratio` says. */
+export interface Cut {
+  readonly label: string
+  readonly ratio: readonly [number, number]
+}
+
+/** Every shape of the Site, each one for phones after the one it stands for. */
+export const cuts = (dump: Shape): ReadonlyArray<Cut> => Object.values(dump.crops ?? {}).flatMap(({ phone, ...cut }) => (phone === undefined ? [cut] : [cut, phone]))
+
 export const Shape = Schema.Struct({
   sourceLanguage: Schema.String,
   /** The Site's custom Field types by name, each with its value shape as JSON Schema. */
@@ -261,6 +273,8 @@ export const Shape = Schema.Struct({
   tones: Schema.Record(Schema.String, Tone),
   /** The Site's named colours, each `#rrggbb` or a gradient. */
   colours: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The shapes the Site's design cuts photos to, by name. */
+  crops: Schema.optionalKey(Schema.Record(Schema.String, Crop)),
   templates: Schema.Record(Schema.String, Template),
   /** The Site's forms, whose submissions the panel shows. */
   forms: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String })),

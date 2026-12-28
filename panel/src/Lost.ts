@@ -115,7 +115,8 @@ const stackAt = (known: Known, path: string): Dump.SectionsField | undefined => 
 
 /** What stays of one entry, or undefined when all of it is gone. */
 const stays = (known: Known, live: Values, values: Values, { path, value }: Entry, lost: Array<Lost>): Entry | undefined => {
-  if (path.startsWith("$") || path.startsWith("md_")) return { path, value }
+  // A photo's point is no Field of the Schema's, and no update takes it away.
+  if (path.startsWith("$") || path.startsWith("md_") || (path === "focus" && "$media" in live)) return { path, value }
   const colon = path.indexOf(":")
   if (colon !== -1) {
     const translation = FieldPath.translation(path)
@@ -160,7 +161,7 @@ const stays = (known: Known, live: Values, values: Values, { path, value }: Entr
 /**
  * Takes out of `entries` what the Schema has no place for any more. `live` holds the live values by Draft key,
  * and `values` the record with the entries in it, which says of what type each Section is. The description of
- * a photo goes with the Field that showed the photo, or with the last other change of the Page.
+ * a photo goes with the Field that showed the photo.
  */
 export const sort = (known: Known, live: Values, values: Values, entries: ReadonlyArray<Entry>): { readonly kept: ReadonlyArray<Entry>; readonly lost: ReadonlyArray<Lost> } => {
   const lost: Array<Lost> = []
@@ -169,9 +170,9 @@ export const sort = (known: Known, live: Values, values: Values, entries: Readon
   const own = kept.filter(({ path }) => !path.startsWith("md_"))
   const isAlong = ({ path }: Entry) => {
     const file = path.slice(0, path.indexOf("/"))
-    return !path.startsWith("md_") || path.includes("/$") || (own.length > 0 && [...own.map(({ value }) => value), ...Object.values(live)].some((value) => Draft.shows(value, file)))
+    return !path.startsWith("md_") || path.includes("/$") || [...own.map(({ value }) => value), ...Object.values(live)].some((value) => Draft.shows(value, file))
   }
-  return { kept: kept.filter(isAlong), lost: [...lost, ...kept.filter((entry) => !isAlong(entry)).map((entry) => ({ ...entry, name: "Beschreibung des Bildes" }))] }
+  return { kept: kept.filter(isAlong), lost: [...lost, ...kept.filter((entry) => !isAlong(entry) && !entry.path.endsWith("/focus")).map((entry) => ({ ...entry, name: "Beschreibung des Bildes" }))] }
 }
 
 export * as Lost from "./Lost.ts"

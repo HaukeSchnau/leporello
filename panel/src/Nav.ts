@@ -73,7 +73,7 @@ export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, n
     case "library":
       return route.only === "pdf" ? "$documents" : "$photos"
     case "media":
-      return type !== null && Kind.of(type) === "pdf" ? "$documents" : "$photos"
+      return type !== null && Kind.of(type) !== "image" ? "$documents" : "$photos"
     case "submissions":
       return "$inbox"
     case "trash":

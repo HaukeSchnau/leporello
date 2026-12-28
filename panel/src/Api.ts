@@ -534,6 +534,8 @@ const MediaFile = Schema.Struct({
   record: MediaRecord,
   /** The Pages that use it, which the library lists; an upload's answer leaves them out, since none do yet. */
   uses: Schema.optionalKey(Schema.Array(UsedOn)),
+  /** Since when its version is online, on the Site's clock; null when nothing says. */
+  since: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The editor's draft of it, if there is one. */
   draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
 })
@@ -589,6 +591,14 @@ export const forgetLost = (options: { readonly csrf: string; readonly files: Rea
   )
 
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
+const Who = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })
+const StoredVersionOf = Schema.Struct({
+  ...StoredVersion.fields,
+  current: Schema.Boolean,
+  /** When it went online last, and who did that; null for one an import brought. */
+  at: Schema.NullOr(Schema.String),
+  who: Schema.NullOr(Who),
+})
 /** A version whose bytes the library keeps, with where to see it. */
 export interface StoredVersion extends Schema.Schema.Type<typeof StoredVersion> {}
 
@@ -600,7 +610,7 @@ const MediaDetail = Schema.Struct({
   fields: Dump.Fields,
   uses: Schema.Array(UsedOn),
   /** Every version whose bytes are kept, newest first. */
-  versions: Schema.Array(Schema.Struct({ ...StoredVersion.fields, current: Schema.Boolean })),
+  versions: Schema.Array(StoredVersionOf),
   changeSet: Schema.NullOr(ChangeSet),
   revert: Schema.NullOr(Revert),
 })
@@ -609,11 +619,56 @@ export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
 
 export const mediaFile = (id: string) => send("GET", `media/${id}`).pipe(Effect.flatMap(decode(MediaDetail)))
 
-const NewVersion = Schema.Struct({ ...StoredVersion.fields, text: Schema.optionalKey(Schema.Boolean) })
+/** `same`: the bytes were online already. `id` is the Change set that put another version online. */
+const Versioned = { result: Schema.Literals(["live", "same"]), id: Schema.optionalKey(Schema.String) }
+const NewVersion = Schema.Struct({ ...StoredVersion.fields, ...Versioned, text: Schema.optionalKey(Schema.Boolean) })
 export interface NewVersion extends Schema.Schema.Type<typeof NewVersion> {}
 
-/** Stores a new version of a file, which its editing set then makes current. Nothing goes live. */
+/** Stores a new version of a file and puts it online, wherever the file stands. */
 export const newVersion = (options: FileToSend & { readonly id: string }) => sendFile(`media/${options.id}/file`, options).pipe(Effect.flatMap(decode(NewVersion)))
+
+/** Puts an earlier version of a file online again. */
+export const useVersion = (options: { readonly csrf: string; readonly id: string; readonly name: string }) =>
+  send("POST", `media/${options.id}/version`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(Schema.Struct(Versioned))))
+
+const Plan = Schema.Struct({
+  /** The files that go. */
+  files: Schema.Array(Schema.String),
+  /** The Pages that lose an entry with them. */
+  pages: Schema.Array(UsedOn),
+  /** The files that stay: a Page needs one otherwise, or somebody's draft holds it. */
+  kept: Schema.Array(Schema.Struct({ file: Schema.String, why: Schema.Literals(["used", "draft"]), pages: Schema.Array(UsedOn), who: Schema.optionalKey(Who) })),
+  hash: Schema.String,
+})
+/** What deleting files takes along, and what stays. */
+export interface Plan extends Schema.Schema.Type<typeof Plan> {}
+
+export const planDeletion = (options: { readonly csrf: string; readonly files: ReadonlyArray<string> }) =>
+  send("POST", "media/deletion", { csrf: options.csrf, body: { files: options.files } }).pipe(Effect.flatMap(decode(Schema.Struct({ plan: Plan }))), Effect.map(({ plan }) => plan))
+
+const PlanChanged = Schema.Struct({ code: Schema.Literal("planChanged"), plan: Plan })
+
+/** Deletes the files of a plan. When it is no longer what the person saw, nothing goes and the answer is the new plan. */
+export const deleteFiles = (options: { readonly csrf: string; readonly files: ReadonlyArray<string>; readonly agreed: string }) =>
+  send("POST", "media/deletion", { csrf: options.csrf, body: { files: options.files, agreed: options.agreed } }).pipe(
+    Effect.flatMap((answer): Effect.Effect<{ readonly plan: Plan } | { readonly id: string }, Unauthorized | Stale | Conflicted | Invalid | Refused> =>
+      answer.status === 409 && Schema.is(PlanChanged)(answer.body)
+        ? Effect.succeed({ plan: answer.body.plan })
+        : decode(Schema.Struct({ id: Schema.String }))(answer).pipe(Effect.map(({ id }) => ({ id }))),
+    ),
+  )
+
+/** What a file says about itself, changed from `before`, the value the person saw. */
+export interface Detail {
+  readonly file: string
+  readonly field: string
+  readonly before: unknown
+  readonly after: unknown
+}
+
+/** Puts what several files say about themselves online together. The answer is the ID of the Change set. */
+export const describeFiles = (options: { readonly csrf: string; readonly changes: ReadonlyArray<Detail> }) =>
+  send("POST", "media/details", { csrf: options.csrf, body: { changes: options.changes } }).pipe(Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))), Effect.map(({ id }) => id))
 
 const Check = Schema.Struct({
   /** null when the check could not tell. */
@@ -637,7 +692,7 @@ const HistoryEntry = Schema.Struct({
   /** The Page or media file, or null for an entry about several. */
   record: Schema.NullOr(Schema.String),
   title: Schema.String,
-  who: Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String }),
+  who: Who,
   at: Schema.String,
   what: Schema.String,
   /** Nothing opens the record any more. */
@@ -967,8 +1022,6 @@ export const revokeAssistantToken = (options: { readonly csrf: string; readonly 
     Effect.map((answer) => answer.token),
   )
 
-const Who = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })
-
 const VersionEntry = Schema.Struct({ seq: Schema.Number, who: Schema.NullOr(Who), at: Schema.NullOr(Schema.String), what: Schema.String })
 /** A version of a record: who made it, when, and what they changed. The oldest may have nobody and no time, when the record was there before its history. */
 export interface VersionEntry extends Schema.Schema.Type<typeof VersionEntry> {}
@@ -1032,7 +1085,7 @@ const Cannot = Schema.Struct({ error: Schema.String, code: Schema.String, offers
 /** What became of bringing something back: it is there, or why not and what works instead. */
 export type BroughtBack = typeof Back.Type | ({ readonly result: "cannot" } & typeof Cannot.Type)
 
-/** Brings a deleted Page or file back: as it was, or in a way the server offered, and for a Page with those below it. */
+/** Brings a deleted Page or file back: as it was, or in a way the server offered. `below` brings those below a Page too, or the files deleted together with one. */
 export const bringBack = (options: { readonly csrf: string; readonly record: string; readonly way?: Offer["way"]; readonly below?: boolean }) =>
   send("POST", `trash/${options.record}`, { csrf: options.csrf, body: { ...(options.way === undefined ? {} : { way: options.way }), below: options.below ?? false } }).pipe(
     Effect.flatMap((answer) =>

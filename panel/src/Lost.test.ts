@@ -23,6 +23,16 @@ const sort = (entries: Readonly<Record<string, unknown>>, values: Readonly<Recor
 }
 
 describe("Lost.sort", () => {
+  it("keeps the point of a photo, which no Schema names, on the photo and on a Page that shows it", () => {
+    const point = { x: 30, y: 20 }
+    const file = "md_01JFQA0F0T0000000000000000"
+    const onPhoto = Lost.sort({ ...known, fields: [text("title")] }, { title: "Lauf", focus: null, $media: {} }, { focus: point }, [{ path: "focus", value: point }])
+    expect(onPhoto).toEqual({ kept: [{ path: "focus", value: point }], lost: [] })
+    const onPage = Lost.sort(known, { ...live, foto: file }, live, [{ path: "raum", value: "Speicher" }, { path: `${file}/focus`, value: point }])
+    expect(onPage.kept).toEqual([{ path: `${file}/focus`, value: point }])
+    expect(sort({ focus: "Mitte" }).lost, "A Field of that name that is gone from a Page is told all the same.").toEqual([["focus", "focus", "Mitte"]])
+  })
+
   it("takes out a Field that is gone, and leaves the rest", () => {
     expect(sort({ title: "Neu", raum: "Speicher" })).toEqual({ kept: { title: "Neu" }, lost: [["raum", "raum", "Speicher"]] })
     expect(sort({ raum: null }), "Emptied, there is nothing to tell.").toEqual({ kept: {}, lost: [] })

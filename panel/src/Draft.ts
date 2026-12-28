@@ -470,8 +470,8 @@ export interface Sent {
 /**
  * The changes the set holds when each key has `value(key)`: a key back at its `before` drops out, a
  * stack is taken apart path by path, and a Section or list item that goes takes its Translations along.
- * A media file's Field goes along only while the Page shows the file and changes too, because a Page's
- * set never holds media changes alone.
+ * A media file's Field goes along only while the Page shows the file: what it says about a photo that the
+ * person let go of is nothing of the Page's.
  */
 export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
   // A deleted record changes no Field: only its `$page` and `$path`, or `$media`, go out, and the files deleted with a Page.
@@ -488,9 +488,8 @@ export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) 
   )
   const isPlain = (change: Sent) => change.lang === undefined
   const isOwn = (change: Sent) => change.page === undefined
-  const changesPage = paths.length > 0 || changed.some(isOwn) || draft.kept.some(isOwn)
   const goes = (change: Sent) =>
-    change.page === undefined || !isFileField(keyOf(change)) || (changesPage && Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? "")))
+    change.page === undefined || !isFileField(keyOf(change)) || Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? ""))
   const onFiles = changed.filter((change) => !isOwn(change) && goes(change))
   return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, before, after }) => ({ page, field, lang, before, after }))]
 }

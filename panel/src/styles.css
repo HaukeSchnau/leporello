@@ -2525,11 +2525,6 @@ video.player {
   border-radius: 2px;
   box-shadow: 0 0 0 1px var(--c-line);
 }
-.media-versions {
-  border: 0;
-  padding: 0;
-  margin: 16px 0 0;
-}
 .media-h {
   font-weight: 400;
   margin: 18px 0 4px;
@@ -3836,9 +3831,6 @@ fieldset.lk-f {
 .alt-about {
   display: grid;
   gap: 4px;
-}
-.alt-t {
-  margin: 8px 0 0;
 }
 
 /* ---------- the way to the website ---------- */

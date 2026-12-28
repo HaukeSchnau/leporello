@@ -28,7 +28,7 @@ const REASONS: ReadonlyArray<readonly [RegExp, (...found: ReadonlyArray<string>)
   [/a colour as #rrggbb, got/, () => "Bitte gib eine Farbe wie #3a7bd5 an."],
   [/^(?:must be one of|may hold only) .*, got/, () => "Bitte wähl eine der Möglichkeiten."],
   [/^only http, https, mailto and tel links/, () => "Erlaubt sind Links mit https://, http://, mailto: oder tel:."],
-  [/^must be a media ID/, () => "Bitte wähl eine Datei aus der Mediathek."],
+  [/^must be a media ID/, () => "Bitte wähl eine Datei aus."],
   [/: heading level (\d) is not allowed; allowed: ([\d, ]+)$/, (level, allowed = "") => `„Überschrift ${level}“ ist in diesem Text nicht erlaubt. Setz den Cursor hinein und wähl oben „Absatz“ oder Überschrift ${allowed.replace(/, (?=\d+$)/, " oder ")}.`],
   [/: (\w+) is not allowed here; allowed:/, (what = "") => (Object.hasOwn(NODES, what) ? NODES[what] : Object.hasOwn(MARKS, what) ? `„${MARKS[what]}“ ist in diesem Text nicht erlaubt. Markier die Stelle und klick oben auf „${MARKS[what]}“.` : undefined)],
 ]

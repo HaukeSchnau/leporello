@@ -1,79 +1,87 @@
 import { type ReactNode, useEffect, useMemo, useRef } from "react"
 import type { Api } from "./Api.ts"
-import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 
-// A look through the library's files, in the library and where a Field picks one: a search, the kinds,
-// and the newest files first, some at a time, because a library may hold a thousand.
+// A look through the library's files, in the library and where a Field picks one: a search, a few choices
+// that narrow them down, and some at a time, because a library may hold a thousand.
 
 const PAGE = 60
 
 export interface View {
   readonly query: string
-  readonly only: Kind.Kind | "unused" | null
+  /** The choice that narrows the files down, by its key. */
+  readonly only: string | null
   readonly count: number
 }
 
 export const START: View = { query: "", only: null, count: PAGE }
 
-const isUnused = (file: Api.MediaFile) => (file.uses ?? []).length === 0
-const matches = (file: Api.MediaFile, only: View["only"]) => only === null || (only === "unused" ? isUnused(file) : Kind.of(file.type) === only)
+export interface Choice {
+  readonly key: string
+  readonly label: string
+  readonly takes: (file: Api.MediaFile) => boolean
+}
+
+export const isUnused = (file: Api.MediaFile) => (file.uses ?? []).length === 0
+
+const NONE: ReadonlyArray<Choice> = []
 
 export function Shelf(props: {
   readonly files: ReadonlyArray<Api.MediaFile>
   readonly view: View
   readonly onView: (view: View) => void
-  /** Whether the person narrows the files down by kind and use too. */
-  readonly narrows?: boolean
-  /** The list, whose items are links or inputs. */
-  readonly children: (files: ReadonlyArray<Api.MediaFile>) => ReactNode
+  /** What the person narrows the files down by. One that takes none of them, or all, isn't offered. */
+  readonly choices?: ReadonlyArray<Choice>
+  readonly search: string
+  /** Whether the person starts by searching, with the cursor in the box. */
+  readonly startsWithSearch?: boolean
+  /** The list, whose items are links or inputs, and every file found. */
+  readonly children: (shown: ReadonlyArray<Api.MediaFile>, found: ReadonlyArray<Api.MediaFile>) => ReactNode
 }) {
   const { files, view, onView } = props
   const list = useRef<HTMLDivElement>(null)
   const search = useMemo(() => Library.search(files), [files])
-  const choices = useMemo(() => {
-    const kinds = Kind.ALL.filter((kind) => files.some((file) => Kind.of(file.type) === kind))
-    const unused = files.some(isUnused) && !files.every(isUnused)
-    return props.narrows !== true || (kinds.length < 2 && !unused) ? [] : [null, ...(kinds.length < 2 ? [] : kinds), ...(unused ? (["unused"] as const) : [])]
-  }, [files, props.narrows])
+  const all = props.choices ?? NONE
+  const choices = useMemo(() => all.filter(({ takes }) => files.some(takes) && !files.every(takes)), [files, all])
   // A choice whose last file is gone holds nothing back.
-  const only = choices.includes(view.only) ? view.only : null
-  const found = useMemo(() => search(view.query).filter((file) => matches(file, only)), [search, view.query, only])
+  const only = choices.find(({ key }) => key === view.only)
+  const found = useMemo(() => search(view.query).filter((file) => only === undefined || only.takes(file)), [search, view.query, only])
   const shown = useMemo(() => found.slice(0, view.count), [found, view.count])
 
   // The button may go with the last files, so the focus goes on to the first of the new ones.
   const from = useRef<number | null>(null)
   useEffect(() => {
     if (from.current === null) return
-    list.current?.querySelectorAll<HTMLElement>("li a, input[type=radio]")[from.current]?.focus({ preventScroll: true })
+    list.current?.querySelectorAll<HTMLElement>("li a, input[type=radio], .img-pick input")[from.current]?.focus({ preventScroll: true })
     from.current = null
   }, [shown])
 
   return (
     <>
-      {files.length > 12 && (
+      {(props.startsWithSearch === true || files.length > 12) && (
         <input
           className="in lib-search"
           type="search"
-          aria-label="Dateien suchen"
-          placeholder="Suchen: Titel, Beschreibung oder Seite"
+          autoFocus={props.startsWithSearch}
+          aria-label={props.search}
+          placeholder={props.search}
           value={view.query}
           onChange={(event) => onView({ ...view, query: event.currentTarget.value, count: PAGE })}
         />
       )}
-      {choices.length > 1 && (
+      {choices.length > 0 && (
         <div className="lib-kinds" role="group" aria-label="Zeigen">
-          {choices.map((choice) => (
-            <button className="btn-sm" type="button" key={choice} aria-pressed={choice === only} onClick={() => onView({ ...view, only: choice, count: PAGE })}>
-              {choice === null ? "Alle" : choice === "unused" ? "Nicht verwendet" : Kind.PLURAL[choice]}
+          {[null, ...choices].map((choice) => (
+            <button className="btn-sm" type="button" key={choice?.key ?? ""} aria-pressed={choice === (only ?? null)} onClick={() => onView({ ...view, only: choice?.key ?? null, count: PAGE })}>
+              {choice?.label ?? "Alle"}
             </button>
           ))}
         </div>
       )}
       <p className="hint lib-found" role="status">
-        {view.query.trim() !== "" && (found.length === 0 ? "Keine Datei passt dazu." : found.length === 1 ? "1 Datei gefunden" : `${found.length.toLocaleString("de-DE")} Dateien gefunden`)}
+        {view.query.trim() !== "" && (found.length === 0 ? "Nichts passt dazu." : `${found.length.toLocaleString("de-DE")} gefunden`)}
       </p>
-      <div ref={list}>{shown.length > 0 && props.children(shown)}</div>
+      <div ref={list}>{shown.length > 0 && props.children(shown, found)}</div>
       {found.length > shown.length && (
         <div className="lib-more">
           <button

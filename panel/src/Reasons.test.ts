@@ -25,7 +25,7 @@ const reasons = [
   ["Select", '"may hold only $oneOf, got "', "may hold only kurs, fest, got markt", "Bitte wähl eine der Möglichkeiten."],
   ["Colour", "'a colour as #rrggbb'", 'must be one of blau or a colour as #rrggbb, got "rot"', "Bitte gib eine Farbe wie #3a7bd5 an."],
   ["Link", "'only http, https, mailto and tel links,", "only http, https, mailto and tel links, or a pg_ or md_ ID with an optional #fragment, are allowed, got x", "Erlaubt sind Links mit https://, http://, mailto: oder tel:."],
-  ["Image", "'must be a media ID (md_ and a ULID), got '", "must be a media ID (md_ and a ULID), got 7", "Bitte wähl eine Datei aus der Mediathek."],
+  ["Image", "'must be a media ID (md_ and a ULID), got '", "must be a media ID (md_ and a ULID), got 7", "Bitte wähl eine Datei aus."],
   ["RichText", '"$here: heading level "', "content[0]: heading level 2 is not allowed; allowed: 3, 4", "„Überschrift 2“ ist in diesem Text nicht erlaubt. Setz den Cursor hinein und wähl oben „Absatz“ oder Überschrift 3 oder 4."],
   ["RichText", '"$here: $type is not allowed here; allowed: "', "content[0]: heading is not allowed here; allowed: paragraph", "In diesem Text sind keine Überschriften erlaubt. Setz den Cursor hinein und wähl oben „Absatz“."],
   ["RichText", '"$type is not allowed here; allowed: "', "content[0].content[1]: bold is not allowed here; allowed: none", "„Fett“ ist in diesem Text nicht erlaubt. Markier die Stelle und klick oben auf „Fett“."],

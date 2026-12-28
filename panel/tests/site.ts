@@ -5,7 +5,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
-import { expect, type Page, test as base } from "@playwright/test"
+import { expect, type Locator, type Page, test as base } from "@playwright/test"
 import * as Schema from "effect/Schema"
 
 // Seam 3: the fixture Site laid out as a webspace, as tests/Webspace.php does for seam 2, and served
@@ -530,11 +530,9 @@ export const go = async (page: Page, name: string) => {
 }
 
 /** Goes to the media library with every file in it. */
-export const toLibrary = async (page: Page) => {
-  await go(page, "Fotos")
-  const all = page.getByRole("group", { name: "Zeigen" }).getByRole("button", { name: "Alle", exact: true })
-  await expect(page.locator(".lib-drop")).toBeAttached()
-  if ((await all.count()) > 0) await all.click()
+export const toLibrary = async (page: Page, name: "Fotos" | "Dokumente" = "Fotos") => {
+  await go(page, name)
+  await expect(page.getByRole("region", { name, exact: true })).toBeVisible()
 }
 
 /** Opens one of the screens about people and settings. */
@@ -583,5 +581,18 @@ export const openPage = async (page: Page, title: string, exact = false) => {
   }
   throw new Error(`No list has the Page ${title}`)
 }
+
+
+/** Searches a link's target in `field` and takes the one named `name`. `tab` is what is looked through, the Pages without it. */
+export const chooseTarget = async (field: Locator, query: string, name: string | RegExp, tab?: string) => {
+  const search = field.getByRole("combobox", { name: "Wohin soll der Link führen?" })
+  if (!(await search.isVisible())) await field.getByRole("button", { name: /Ziel wählen$/ }).click()
+  if (tab !== undefined) await field.getByRole("group", { name: "Zeigen" }).getByRole("button", { name: tab }).click()
+  await search.fill(query)
+  await field.getByRole("option", { name }).first().click()
+}
+
+/** Where a link leads, in the words the person reads. */
+export const targetOf = (field: Locator) => field.getByRole("group", { name: "Führt zu" })
 
 export { expect } from "@playwright/test"

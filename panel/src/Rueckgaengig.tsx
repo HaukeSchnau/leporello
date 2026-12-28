@@ -19,14 +19,15 @@ import { choiceAt } from "./VariantAndTone.tsx"
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
-const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung der Datei" }
+const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung der Datei", focus: "Was sichtbar bleibt" }
 
 /** A Field change in a person's words, such as "Abschnitt 1: Titelbild, Überschrift". */
 export const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {
   if (change.page !== undefined) {
     const file = files.find((candidate) => candidate.id === change.page)
     const name = file === undefined ? "" : ` „${Link.fileName(file)}“`
-    return AltText.isKey(Draft.keyOf(change)) ? `Beschreibung des Bildes${name}` : `Datei${name}`
+    const key = Draft.keyOf(change)
+    return AltText.isKey(key) ? `Beschreibung des Bildes${name}` : AltText.isPoint(key) ? `Was vom Bild${name} sichtbar bleibt` : `Datei${name}`
   }
   const lang = change.lang === undefined ? "" : ` (${Language.name(change.lang)})`
   const own = RECORD_KEYS[change.field]

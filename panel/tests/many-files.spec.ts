@@ -19,8 +19,8 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente|Fotos und Dateien)$/ })
-const files = (page: Page) => library(page).getByRole("list", { name: "Dateien" }).getByRole("listitem")
+const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente)$/ })
+const files = (page: Page) => library(page).getByRole("list", { name: /^(Fotos|Dokumente)$/ }).getByRole("listitem")
 const rows = (page: Page) => page.getByRole("list", { name: "Hochladen" }).getByRole("listitem")
 const sign = (page: Page) => page.getByRole("banner").getByRole("link", { name: /Lädt hoch|Noch \d+ Dateien|nicht hochgeladen/ })
 const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
@@ -117,19 +117,19 @@ for (const width of [1440, 390]) {
       const mend = await breakOff(page, "Laden.jpg")
       await toLibrary(page)
 
-      await library(page).getByLabel("Dateien hochladen").setInputFiles([hafen, `${MEDIA}/logo.svg`, laden, join(site.root, "Hafen Kopie.jpg"), ofen])
+      await library(page).getByLabel(/hochladen$/).setInputFiles([hafen, `${MEDIA}/logo.svg`, laden, join(site.root, "Hafen Kopie.jpg"), ofen])
 
       await expect(library(page).getByRole("status").filter({ hasText: "3 von 5 Dateien hochgeladen, 2 nicht" })).toBeVisible()
       await expect(rows(page).nth(0)).toContainText("Hochgeladen")
       await expect(rows(page).nth(1).getByRole("alert")).toContainText("Diese Datei ist kein Bild, das dein Browser öffnen kann")
       await expect(rows(page).nth(1).getByRole("button", { name: "Noch einmal versuchen" })).toHaveCount(0)
       await expect(rows(page).nth(2).getByRole("alert")).toHaveText("! Die Verbindung ist abgebrochen.")
-      await expect(rows(page).nth(3)).toContainText("Diese Datei gibt es schon.")
+      await expect(rows(page).nth(3)).toContainText("Schon da")
       await expect(rows(page).nth(4)).toContainText("Hochgeladen")
       await expect(sign(page)).toHaveText(/2 nicht hochgeladen/)
       expect(await titles(site)).toEqual(["Hafen", "Ofen"])
       // The newest come first, before the fixture's PDF and photo.
-      await expect(files(page)).toHaveText([/^Ofen/, /^Hafen/, /Preisliste/, /Ein Laib Brot/])
+      await expect(files(page)).toHaveText([/^Ofen/, /^Hafen/, /Ein Laib Brot/])
       await shot(page, "mehrere", width)
 
       mend()
@@ -145,10 +145,10 @@ for (const width of [1440, 390]) {
 
     test("an upload says how far it is, goes on while the person works elsewhere, and can be cancelled", async ({ page, site }) => {
       await logIn(page, site)
-      await toLibrary(page)
-      await expect(files(page)).toHaveCount(2)
+      await toLibrary(page, "Dokumente")
+      await expect(files(page)).toHaveCount(1)
       await slowDown(page, 100_000)
-      await library(page).getByLabel("Dateien hochladen").setInputFiles([await recording("Lesung.mp3"), await recording("Probe.mp3")])
+      await library(page).getByLabel(/hochladen$/).setInputFiles([await recording("Lesung.mp3"), await recording("Probe.mp3")])
 
       const progress = rows(page).nth(0).getByRole("progressbar", { name: "Lesung.mp3" })
       await expect.poll(() => progress.evaluate((bar: HTMLProgressElement) => bar.value)).toBeGreaterThan(5)
@@ -185,9 +185,9 @@ for (const width of [1440, 390]) {
         const before = (await entries(site)).length
         await logIn(page, site)
         await toLibrary(page)
-        await expect(files(page)).toHaveCount(2)
+        await expect(files(page)).toHaveCount(1)
 
-        await library(page).getByLabel("Dateien hochladen").setInputFiles(photos)
+        await library(page).getByLabel(/hochladen$/).setInputFiles(photos)
 
         await expect(rows(page)).toContainText(["wird gespeichert", "wird gespeichert", "wartet"])
         await expect(rows(page)).toContainText(["Hochgeladen", "Hochgeladen", "wird gespeichert"])
@@ -201,7 +201,7 @@ for (const width of [1440, 390]) {
     test("taking back what was changed on one photo of an upload leaves the others", async ({ page, site }) => {
       await logIn(page, site)
       await toLibrary(page)
-      await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+      await library(page).getByLabel(/hochladen$/).setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
       await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
       await rows(page).nth(0).getByRole("link").click()
       const title = formular(page).getByRole("textbox", { name: "Titel", exact: true })
@@ -218,16 +218,16 @@ for (const width of [1440, 390]) {
       const before = (await entries(site)).length
       await logIn(page, site)
       await toLibrary(page)
-      await expect(files(page)).toHaveCount(2)
+      await expect(files(page)).toHaveCount(1)
       const publish = "**/panel/api/media/publish"
       await page.route(publish, (route) => route.abort("connectionreset"))
-      const chosen = library(page).getByLabel("Dateien hochladen")
+      const chosen = library(page).getByLabel(/hochladen$/)
 
       await chosen.setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
 
       await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
       await expect(page.getByRole("banner").getByRole("link", { name: "Geht online" })).toBeVisible()
-      await expect(files(page)).toHaveCount(4)
+      await expect(files(page)).toHaveCount(3)
       await page.unroute(publish)
       await expect(page.getByRole("banner").getByRole("link", { name: "Geht online" })).toHaveCount(0)
       expect((await entries(site)).length).toBe(before + 1)
@@ -240,7 +240,7 @@ for (const width of [1440, 390]) {
       expect((await entries(site)).length).toBe(before + 1)
       const next = await page.context().newPage()
       await next.goto(`${site.url}/panel/#/medien`)
-      await expect(files(next)).toHaveCount(6)
+      await expect(files(next)).toHaveCount(5)
       await expect.poll(async () => (await entries(site)).length).toBe(before + 2)
       expect(await titles(site)).toEqual(["Eins", "Zwei", "Drei", "Vier"])
     })
@@ -248,10 +248,10 @@ for (const width of [1440, 390]) {
     test("a file that lost its bytes while it waited is named, and the others go online", async ({ page, site }) => {
       await logIn(page, site)
       await toLibrary(page)
-      await expect(files(page)).toHaveCount(2)
+      await expect(files(page)).toHaveCount(1)
       const publish = "**/panel/api/media/publish"
       await page.route(publish, (route) => route.abort("connectionreset"))
-      await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+      await library(page).getByLabel(/hochladen$/).setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
       await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
       // As a restore leaves it, which brings back only the bytes of files with a record.
       const broken = (await uploaded(site))[0] ?? ""
@@ -259,7 +259,7 @@ for (const width of [1440, 390]) {
       await page.unroute(publish)
 
       await expect(page.getByText("„Eins“ ist auf dem Server nicht mehr vollständig und konnte nicht online gehen. Lade die Datei bitte noch einmal hoch.")).toBeVisible()
-      await expect(files(page)).toHaveCount(3)
+      await expect(files(page)).toHaveCount(2)
       expect(await titles(site)).toEqual(["Zwei"])
       await shot(page, "datei-weg", width)
 
@@ -272,7 +272,7 @@ for (const width of [1440, 390]) {
       const asked = page.waitForResponse(publish)
       await page.reload()
       await asked
-      await expect(files(page)).toHaveCount(3)
+      await expect(files(page)).toHaveCount(2)
       await expect(page.getByText("nicht mehr vollständig")).toHaveCount(0)
     })
 
@@ -281,13 +281,14 @@ for (const width of [1440, 390]) {
       await withGallery(page, site)
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
-      const answered = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/change-set"))
-      await gallery.getByRole("button", { name: "Eintrag hinzufügen" }).click()
-      await answered
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Null.jpg", 600, 400)])
+      await expect(gallery.locator(".li .li-name")).toHaveText(["Null"])
+      await gallery.locator(".li-t").click()
+      await gallery.getByRole("group", { name: "Foto (Pflichtfeld)" }).getByRole("button", { name: "Entfernen" }).click()
       await expect(status(page)).toContainText("fehlt noch")
-      await gallery.getByRole("button", { name: /entfernen/i }).click()
+      await gallery.getByRole("button", { name: "Eintrag 1 entfernen" }).click()
 
-      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles([await site.photo("Eins.jpg", 1200, 800)])
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 1200, 800)])
 
       await expect(gallery.locator(".li .li-name")).toHaveText(["Eins"])
       await expect(status(page)).toContainText("Gespeichert")
@@ -303,7 +304,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
 
-      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
 
       await expect(gallery.getByRole("status").filter({ hasText: "2 von 3 Dateien hochgeladen, 1 nicht" })).toBeVisible()
       await expect(gallery.locator(".li")).toHaveCount(2)
@@ -334,7 +335,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
       const names = gallery.locator(".li .li-name")
-      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
       await expect(status(page)).toContainText("Noch 4 Dateien unterwegs")
       arrive("Eins.jpg")
       await expect(names).toHaveText(["Eins"])
@@ -380,7 +381,7 @@ for (const width of [1440, 390]) {
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
       const names = gallery.locator(".li .li-name")
       const undo = page.getByRole("button", { name: "Schritt zurück" })
-      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
       arrive("Eins.jpg")
       await expect(names).toHaveText(["Eins"])
       await names.first().click()
@@ -412,7 +413,7 @@ for (const width of [1440, 390]) {
       const { arrive } = await holdBack(page)
       await open(page, "Brotbackkurs")
       const eins = page.waitForRequest((request) => request.method() === "PUT" && request.url().endsWith("/panel/api/media"))
-      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Mehrere hinzufügen").setInputFiles(photos.slice(0, 3))
+      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hinzufügen").setInputFiles(photos.slice(0, 3))
       await eins
       await open(page, "Kontakt")
       await expect(formular(page).getByRole("heading", { name: "Kontakt" })).toBeVisible()
@@ -426,7 +427,7 @@ for (const width of [1440, 390]) {
 
       const left = page.getByRole("status").filter({ hasText: "Als deine Sitzung endete" })
       await expect(left).toContainText("waren 2 Dateien noch nicht hochgeladen: „Zwei.jpg“, „Drei.jpg“.")
-      await expect(left).toContainText("1 Datei ist in der Mediathek, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“.")
+      await expect(left).toContainText("1 Datei ist hochgeladen, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“.")
       await shot(page, "sitzung", width)
       await left.getByRole("button", { name: "Ausblenden" }).press("Enter")
       await expect(left).toHaveCount(0)
@@ -442,7 +443,7 @@ for (const width of [1440, 390]) {
       page.on("request", (request) => void asked.push(request.url()))
       await toLibrary(page)
 
-      await expect(library(page)).toContainText("1.002 Dateien")
+      await expect(library(page)).toContainText("1.001 Fotos")
       await expect(files(page)).toHaveCount(60)
       await expect(files(page).first()).toContainText("Foto 1000")
       await shot(page, "tausend", width)
@@ -454,31 +455,30 @@ for (const width of [1440, 390]) {
 
       const calls = () => asked.filter((url) => url.includes("/panel/api/")).length
       const before = calls()
-      const search = library(page).getByRole("searchbox", { name: "Dateien suchen" })
+      const search = library(page).getByRole("searchbox", { name: "Suchen: Titel, Beschreibung oder Seite" })
       await search.pressSequentially("foto 77")
-      await expect(library(page).getByRole("status")).toHaveText("19 Dateien gefunden")
+      await expect(library(page).getByRole("status")).toHaveText("19 gefunden")
       await search.fill("backstube")
       await expect(files(page)).toHaveText([/Ein Laib Brot/])
       await search.fill("nirgends")
-      await expect(library(page).getByRole("status")).toHaveText("Keine Datei passt dazu.")
+      await expect(library(page).getByRole("status")).toHaveText("Nichts passt dazu.")
       await search.fill("")
       const kinds = library(page).getByRole("group", { name: "Zeigen" })
-      await kinds.getByRole("button", { name: "Bilder" }).click()
       await search.fill("brot")
       await expect(files(page)).toHaveCount(1)
       await kinds.getByRole("button", { name: "Nicht verwendet" }).press("Enter")
       await expect(files(page)).toHaveCount(0)
       await search.fill("")
-      await expect(library(page)).toContainText("60 von 1.001")
+      await expect(library(page)).toContainText("60 von 1.000")
       expect(calls()).toBe(before)
 
       // A Field's choice from the library is as short and is searched the same way.
       await open(page, "Brotbackkurs")
       const image = formular(page).getByRole("group", { name: "Bild (Pflichtfeld)" })
-      await image.getByRole("button", { name: "Aus der Mediathek" }).click()
+      await image.getByRole("button", { name: "Aus den Fotos wählen" }).click()
       await expect(image.getByRole("radio")).toHaveCount(60)
       await shot(page, "auswahl", width, image)
-      await image.getByRole("searchbox", { name: "Dateien suchen" }).fill("foto 512")
+      await image.getByRole("searchbox", { name: "Foto suchen" }).fill("foto 512")
       await image.getByRole("radio", { name: "Foto 512" }).click({ force: true })
       await expect(image.locator(".img-name")).toHaveText("Foto 512")
       await toLibrary(page)
@@ -523,11 +523,11 @@ test.describe("when the session ends in the middle of an upload", () => {
   test.use({ pauseAt: "stored:3" })
 
   const MISSING = (names: string) => `noch nicht hochgeladen: ${names}.`
-  const EINS_WAITS = "1 Datei ist in der Mediathek, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“."
+  const EINS_WAITS = "1 Datei ist hochgeladen, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“."
   const cases: ReadonlyArray<{ readonly name: string; readonly eins: End; readonly says: ReadonlyArray<string>; readonly not: ReadonlyArray<string> }> = [
     { name: "a photo the server was still storing is in the library", eins: "taken", says: [MISSING("„Zwei.jpg“, „Drei.jpg“"), EINS_WAITS], not: [] },
     { name: "a photo whose answer got lost is in the library", eins: "answerLost", says: [MISSING("„Zwei.jpg“, „Drei.jpg“"), EINS_WAITS], not: [] },
-    { name: "a photo that never arrived is not", eins: "neverArrives", says: [MISSING("„Eins.jpg“, „Zwei.jpg“, „Drei.jpg“")], not: ["Mediathek, aber"] },
+    { name: "a photo that never arrived is not", eins: "neverArrives", says: [MISSING("„Eins.jpg“, „Zwei.jpg“, „Drei.jpg“")], not: ["hochgeladen, aber"] },
   ]
   for (const { name, eins, says, not } of cases) {
     test(`the next login knows that ${name}`, async ({ page, site }) => {
@@ -537,7 +537,7 @@ test.describe("when the session ends in the middle of an upload", () => {
       await ending(page, { "Eins.jpg": eins, "Zwei.jpg": "sessionOver" })
       const { arrive } = await holdBack(page)
       await open(page, "Brotbackkurs")
-      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hinzufügen").setInputFiles(photos)
       await open(page, "Kontakt")
       await expect(formular(page).getByRole("heading", { name: "Kontakt" })).toBeVisible()
       arrive("Eins.jpg")
@@ -558,9 +558,9 @@ test.describe("when the session ends in the middle of an upload", () => {
     const photos = (await four(site)).slice(0, 2)
     await logIn(page, site)
     await toLibrary(page)
-    await expect(files(page)).toHaveCount(2)
+    await expect(files(page)).toHaveCount(1)
     await ending(page, { "Zwei.jpg": "sessionOver" })
-    await library(page).getByLabel("Dateien hochladen").setInputFiles(photos)
+    await library(page).getByLabel(/hochladen$/).setInputFiles(photos)
     await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
     await page.context().clearCookies()
     let isBroken = true
@@ -571,12 +571,12 @@ test.describe("when the session ends in the middle of an upload", () => {
     await asked
     await toLibrary(page)
     const left = page.getByText(/noch nicht hochgeladen/)
-    await expect(files(page)).toHaveCount(3)
+    await expect(files(page)).toHaveCount(2)
     await expect(left).toHaveCount(0)
 
     // Asked again, also by a tab that was reloaded meanwhile.
     await page.reload()
-    await expect(files(page)).toHaveCount(3)
+    await expect(files(page)).toHaveCount(2)
     await expect(left).toHaveCount(0)
     isBroken = false
     await expect(left).toHaveText("Als deine Sitzung endete, war 1 Datei noch nicht hochgeladen: „Zwei.jpg“.")
@@ -593,14 +593,14 @@ test.describe("when the session ends in the middle of an upload", () => {
 
     await logIn(page, site)
 
-    await expect(page.getByText("Die neue Fassung aus „Neu.jpg“ ist nicht übernommen. Lade sie bei der Datei bitte noch einmal hoch.")).toBeVisible()
+    await expect(page.getByText("Die neue Fassung aus „Neu.jpg“ ist nicht online. Lade sie bei der Datei bitte noch einmal hoch.")).toBeVisible()
   })
 })
 
 test("files dropped on the library go up, and a picture dragged out of it does not", async ({ page, site }) => {
   await logIn(page, site)
   await toLibrary(page)
-  await expect(files(page)).toHaveCount(2)
+  await expect(files(page)).toHaveCount(1)
   const bytes = [...(await readFile(`${MEDIA}/gespraech.mp3`))]
   const drop = (own: boolean) =>
     page.evaluate(
@@ -628,16 +628,16 @@ test("a file the library has is used where it was sent again", async ({ page, si
   await open(page, "Brotbackkurs")
   const image = formular(page).getByRole("group", { name: "Bild (Pflichtfeld)" })
   const photo = await site.photo("Kurs.jpg", 1200, 800)
-  await image.getByLabel("Bild hochladen").setInputFiles(photo)
+  await image.getByLabel("Foto hochladen").setInputFiles(photo)
   await expect(image.locator(".img-name")).toHaveText("Kurs")
   await image.getByRole("button", { name: "Entfernen" }).click()
 
-  await image.getByLabel("Bild hochladen").setInputFiles(photo)
+  await image.getByLabel("Foto hochladen").setInputFiles(photo)
 
-  await expect(image).toContainText("Diese Datei gibt es schon.")
   await expect(image.locator(".img-name")).toHaveText("Kurs")
+  await expect(image.getByRole("list", { name: "Hochladen" }), "It is simply there, without a word that sounds like a mistake.").toHaveCount(0)
   expect(await uploaded(site)).toHaveLength(1)
-  await image.getByLabel("Bild hochladen").setInputFiles(`${MEDIA}/flyer.pdf`)
+  await image.getByLabel("Foto hochladen").setInputFiles(`${MEDIA}/flyer.pdf`)
   await expect(image.getByRole("alert")).toHaveText("! Diese Art von Datei passt nicht in dieses Feld. Es nimmt: Bilder.")
   expect(await uploaded(site)).toHaveLength(1)
 })
@@ -646,7 +646,7 @@ test("files whose answer got lost go online with those that follow, once the ser
   const before = (await entries(site)).length
   await logIn(page, site)
   await toLibrary(page)
-  await expect(files(page)).toHaveCount(2)
+  await expect(files(page)).toHaveCount(1)
   const publish = "**/panel/api/media/publish"
   await page.route(publish, (route) => route.abort("connectionreset"))
   const upload = "**/panel/api/media"
@@ -655,7 +655,7 @@ test("files whose answer got lost go online with those that follow, once the ser
     await route.fetch()
     return route.abort("connectionreset")
   })
-  const chosen = library(page).getByLabel("Dateien hochladen")
+  const chosen = library(page).getByLabel(/hochladen$/)
   await chosen.setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
   await expect(rows(page).filter({ hasText: "Die Verbindung ist abgebrochen." })).toHaveCount(2)
   await page.unroute(upload)
@@ -675,7 +675,7 @@ test("what an earlier visit left waiting goes online although the server is busy
   await toLibrary(page)
   const publish = "**/panel/api/media/publish"
   await page.route(publish, (route) => route.abort("connectionreset"))
-  await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+  await library(page).getByLabel(/hochladen$/).setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
   await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
   await page.goto("chrome://crash").catch(() => undefined)
 
@@ -683,7 +683,7 @@ test("what an earlier visit left waiting goes online although the server is busy
   let asked = 0
   await next.route(publish, (route) => (++asked === 1 ? route.fulfill({ status: 503, json: { error: "Gerade ist viel los." } }) : route.fallback()))
   await next.goto(`${site.url}/panel/#/medien`)
-  await expect(files(next)).toHaveCount(4)
+  await expect(files(next)).toHaveCount(3)
   await expect.poll(async () => (await uploaded(site)).every((id) => existsSync(join(site.root, "media", id, "media.json")))).toBe(true)
   await expect(next.getByText("Gerade ist viel los.")).toHaveCount(0)
 })
@@ -708,7 +708,7 @@ test("a late answer from when the panel opened keeps files from going online no 
   })
   await logIn(page, site)
   await toLibrary(page)
-  await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+  await library(page).getByLabel(/hochladen$/).setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
   await expect(rows(page).filter({ hasText: "Die Verbindung ist abgebrochen." })).toHaveCount(2)
   await expect.poll(() => asked).toBe(2)
 

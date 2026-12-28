@@ -30,7 +30,8 @@ import { draftAge, opened } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
 import { Papierkorb } from "./Papierkorb.tsx"
 import { Library } from "./Library.ts"
-import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
+import { MediaWorkspace } from "./Datei.tsx"
+import { Mediathek } from "./Mediathek.tsx"
 import { Rail, Tabs } from "./Rail.tsx"
 import { Route } from "./Route.ts"
 import { RevertButton } from "./Rueckgaengig.tsx"
@@ -42,6 +43,7 @@ import { Seiten } from "./Seiten.tsx"
 import { Server } from "./Server.tsx"
 import { Start } from "./Start.tsx"
 import { Teilen } from "./Teilen.tsx"
+import { Toast } from "./Toast.tsx"
 import { labelAt, LanguageSwitch } from "./Uebersetzung.tsx"
 import { UploadsLeft, UploadSign, useComing } from "./UploadList.tsx"
 import { Unbroken } from "./Unbroken.tsx"
@@ -188,7 +190,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
       case "pages":
         return <Seiten pages={pages} areas={nav.areas} csrf={session.csrf} account={session.account.id} />
       case "library":
-        return <Mediathek controller={controller} only={route.only} />
+        return <Mediathek key={route.only} controller={controller} only={route.only} />
       case "new":
         return <NewPage key={area?.name ?? route.under} session={session} dump={dump} pages={pages} area={area} under={route.under} />
       case "submissions":
@@ -275,6 +277,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
                 <MediaWorkspace key={open.page} editing={open} controller={controller} />
               ))}
           </Unbroken>
+          <Toast />
         </main>
       </div>
       {narrow && page === null && <Tabs nav={nav} place={place} />}

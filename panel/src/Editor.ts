@@ -9,6 +9,7 @@ import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Files } from "./Files.ts"
 import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Lost } from "./Lost.ts"
@@ -214,12 +215,20 @@ export const altAtom = Atom.family((file: string) =>
   ),
 )
 
-/** Whether the draft brings the file onto the Page, so its alt text can go online with the draft. */
-export const bringsAtom = Atom.family((file: string) =>
-  Atom.make((get) => {
-    const open = editing(get(openAtom))
-    return open !== undefined && Draft.brings(open.draft, file)
-  }),
+/** The point that stays visible of a photo a Page's draft shows: the draft's, or else the live one. */
+export const pointAtom = Atom.family((file: string) =>
+  Atom.writable(
+    (get): unknown => {
+      const values = editing(get(openAtom))?.draft.values ?? {}
+      const key = AltText.point(file)
+      return key in values ? values[key] : Library.point(get(Library.libraryAtom), file)
+    },
+    (ctx, value: unknown) => {
+      const key = AltText.point(file)
+      const live = Library.point(ctx.get(Library.libraryAtom), file)
+      ctx.set(openAtom, updateDraft(ctx.get(openAtom), (draft) => Draft.settle(Draft.edit(Draft.withKeys(draft, { [key]: live }), key, value))))
+    },
+  ),
 )
 
 /** The ID of the open record. */
@@ -886,8 +895,8 @@ export const make = (options: {
     const { record, changeSet } = detail
     const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
     const translated = languages.flatMap((lang) => detail.fields.map((field) => [Draft.key(field.name, lang), record.translations?.[lang]?.[field.name] ?? null] as const))
-    const live = { ...record.fields, ...Object.fromEntries(translated), $file: record.file, $media: record }
-    const keys = [...detail.fields.map((field) => field.name), ...translated.map(([key]) => key), "$file", "$media"]
+    const live = { ...record.fields, focus: record.fields["focus"] ?? null, ...Object.fromEntries(translated), $file: record.file, $media: record }
+    const keys = [...detail.fields.map((field) => field.name), "focus", ...translated.map(([key]) => key), "$file", "$media"]
     opened(
       {
         kind: "editing",
@@ -1286,7 +1295,10 @@ export const make = (options: {
       return registry.set(goneAtom, { page: target.page, id: result.success })
     }
     if (Result.isSuccess(result)) {
-      for (const [key, alt] of Object.entries(target.draft.values)) if (AltText.isKey(key)) Library.described(registry, AltText.file(key), alt)
+      for (const [key, value] of Object.entries(target.draft.values)) {
+        if (AltText.isKey(key)) Library.described(registry, AltText.file(key), value)
+        if (AltText.isPoint(key)) Library.pointed(registry, key.slice(0, key.indexOf("/")), value)
+      }
       const published = { kind: "published", id: result.success, at: Date.now(), draft: { ...target, outcome: null } } as const
       // What was typed since was typed on what just went online, so it is no conflict with it.
       const onLive = (draft: Draft) => Draft.published(draft, target.draft)
@@ -1617,12 +1629,6 @@ export const make = (options: {
     void flush()
   }
 
-  /** Deletes the open media file at the next Publish, as one undo step. */
-  const deleteMedia = () => {
-    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $media: null })))
-    void flush()
-  }
-
   /** Puts what a version of the open record held into the draft, as one undo step, and says what of it could not come. */
   const bringBack = (version: Api.RecordVersion, said: (lost: ReadonlyArray<string>) => string) => {
     const shown = current()
@@ -1630,12 +1636,6 @@ export const make = (options: {
     const { draft, lost } = Versions.broughtBack(shown, version)
     registry.set(openAtom, { ...shown, draft, refused: {} })
     registry.set(noticeAtom, said(lost))
-    void flush()
-  }
-
-  /** Makes a version of the open file current at the next Publish, as one undo step. */
-  const useVersion = (version: Api.Version) => {
-    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $file: version })))
     void flush()
   }
 
@@ -1696,6 +1696,17 @@ export const make = (options: {
   }
 
   const uploads = Uploads.make({ registry, csrf, account: options.account, onUnauthorized: unauthorized })
+  const files = Files.make({
+    registry,
+    csrf,
+    uploads,
+    onUnauthorized: unauthorized,
+    onChanged: (file) => {
+      options.onPublished()
+      registry.update(savesAtom, (saves) => saves + 1)
+      if (current()?.page === file) void open(file)
+    },
+  })
 
   /** Whether the record is open and still has what `path` goes through, so a file that arrives late finds its Field. */
   const holds = (record: string | null, path: string): boolean => {
@@ -1774,33 +1785,14 @@ export const make = (options: {
     return Predicate.isString(title) && title !== "" ? title : PageTree.url(open.path)
   }
 
-  /** Stores a new version of the open file and makes it current in the draft, as one undo step. */
-  const replace = (file: File, place: string) => {
-    const target = current()
-    if (target === undefined) return
-    uploads.toVersion(file, target.page, place, ({ version, url, thumbnail }) => {
-      // The person went on to another record, whose draft must not take this file's version.
-      if (current()?.page !== target.page)
-        return registry.set(noticeAtom, "Die neue Fassung ist nicht übernommen, weil du die Datei vorher verlassen hast. Lade sie dort bitte noch einmal hoch.")
-      registry.update(openAtom, (now) =>
-        updateEditing(now, target.page, (editing) => ({
-          ...editing,
-          // The new version shows before it is published, as the kept versions show theirs.
-          media: editing.media === null ? null : { ...editing.media, versions: [{ version, url, thumbnail, current: false }, ...editing.media.versions] },
-        })),
-      )
-      useVersion(version)
-    })
-  }
-
   return {
     open,
     close,
     arrive,
     uploads,
+    files,
     holds,
     addFiles,
-    replace,
     schedule,
     flush,
     flushOnExit,
@@ -1830,8 +1822,6 @@ export const make = (options: {
     settle,
     deletePage,
     deleteWithPage,
-    deleteMedia,
-    useVersion,
     bringBack,
     keepPage,
     discard,
@@ -1848,13 +1838,13 @@ const keep = (draft: Draft) =>
     Draft.settle(draft),
     Object.fromEntries(
       Object.keys(draft.before)
-        .filter((key) => key === "$page" || key === "$path" || key === "$media" || (key.startsWith("md_") && !AltText.isKey(key)))
+        .filter((key) => key === "$page" || key === "$path" || key === "$media" || (key.startsWith("md_") && !AltText.isKey(key) && !AltText.isPoint(key)))
         .map((key) => [key, draft.before[key]]),
     ),
   )
 
 /** What the person is told when an upload ends after they went on. */
-export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie in der Mediathek."
+export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie bei den Fotos oder Dokumenten."
 
 /** Whether the draft holds a Field's value: the Formular edits it, or picks it, as an image or a file. */
 const isDrafted = (field: Dump.Field) => Dump.isEditable(field) || Dump.picks(field) !== undefined

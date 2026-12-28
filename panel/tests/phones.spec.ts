@@ -237,7 +237,7 @@ test.describe("on a phone", () => {
 
     // The image is chosen in the card, so its Field comes there.
     await canvas(page).locator("picture img").tap()
-    await expect(card(page).locator(".fe[data-selected]")).toContainText("Bild hochladen")
+    await expect(card(page).locator(".fe[data-selected]")).toContainText("Foto hochladen")
     await expect(card(page).locator(".fe[data-selected]")).toBeInViewport()
 
     // A text is edited where it stands, so the page stays.

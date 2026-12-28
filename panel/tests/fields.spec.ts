@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { ABLAUF, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { chooseTarget, ABLAUF, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Every core Field type in the Formular, and the operations on a list's items.
 
@@ -54,8 +54,7 @@ for (const width of [1440, 390]) {
       await field("Titel (Pflichtfeld)").fill("Brotbackkurs am Abend")
       await field("Untertitel").fill("Sauerteig\nfür Einsteiger")
       const anmeldung = page.getByRole("group", { name: "Anmeldung", exact: true })
-      await anmeldung.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Andere Website")
-      await anmeldung.getByRole("textbox", { name: "Andere Website" }).fill("https://example.org/anmeldung")
+      await chooseTarget(anmeldung, "https://example.org/anmeldung", /Andere Website/)
       await field("Beginn (Pflichtfeld)").fill("2027-03-01T18:30")
       await field("Ende").fill("2027-03-01")
       await field("Einlass").fill("18:00")
