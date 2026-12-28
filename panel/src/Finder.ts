@@ -123,7 +123,7 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
   const pageHit = (page: Api.PageSummary): Hit => {
     const area = areaOf.get(page.template)
     const base = { id: page.id, title: page.title ?? "Ohne Titel", href: `#/seiten/${page.id}` }
-    if (area === undefined) return { ...base, group: "Seiten", icon: "page", detail: page.path === "home" ? "Startseite" : `Seite${page.path.includes("/") ? ` unter ${under(page.path)}` : ""}` }
+    if (area === undefined) return { ...base, group: "Seiten", icon: "page", detail: PageTree.purpose(page) ?? `Seite${page.path.includes("/") ? ` unter ${under(page.path)}` : ""}` }
     const when = page.date == null ? "" : area.looksAhead ? Days.appointment(page.date, page.entry?.until) : Days.day(page.date, today)
     return { ...base, group: area.label, icon: area.icon, picture: page.entry?.thumbnail, detail: [area.label, when].filter((part) => part !== "").join(", ") }
   }

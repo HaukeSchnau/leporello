@@ -45,6 +45,13 @@ export const beside = (dump: Dump.Shape, pages: ReadonlyArray<Api.PageSummary>, 
   return make(near.length > 0 ? (most ?? first) : own !== undefined && free.includes(own[0]) ? own[0] : (free[0] ?? first), folder)
 }
 
+/** `start` moved to `place`: of the kind most Pages there are, unless those are the entries of an Area or have a folder of their own. */
+export const moved = (dump: Dump.Shape, pages: ReadonlyArray<Api.PageSummary>, start: Beginning | undefined, place: string | null): Beginning | undefined => {
+  const there = beside(dump, pages, place)
+  const kind = there === undefined ? undefined : dump.templates[there.template]
+  return start === undefined || (there !== undefined && kind?.area === undefined && kind?.under === undefined) ? there : { template: start.template, under: placeOf(dump, pages, start.template, place) }
+}
+
 /** The first Field someone fills in after the title, where the cursor goes. Sections are chosen, not typed, and on a phone from a list over the page. */
 export const firstField = (template: Dump.Template | undefined): string | undefined => template?.fields.find((field) => field.name !== "title" && field.type !== "sections" && field.setting !== true && field.name !== template.menuField?.field)?.name
 

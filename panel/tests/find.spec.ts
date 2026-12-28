@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { ABLAUF, ARTIKEL, EMAIL, expect, go, KURS, leave, openPage, PASSWORD, places, type Site, test } from "./site.ts"
+import { ABLAUF, ARTIKEL, EMAIL, expect, go, KURS, leave, openPage, openSettings, PASSWORD, places, type Site, test, tree, unfold } from "./site.ts"
 
 // A person looks for something and has it: words in the text of a Page, where a new Page goes, an event by its month,
 // and the kind of target a link takes. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -12,6 +12,7 @@ const dialog = (page: Page) => page.getByRole("dialog", { name: "Suchen" })
 const hits = (page: Page) => dialog(page).getByRole("option")
 const inText = (page: Page) => hits(page).filter({ has: page.locator("mark") })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
+const under = (page: Page) => page.getByRole("combobox", { name: "Liegt unter" })
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -107,6 +108,44 @@ for (const width of [1440, 390]) {
       await search(page, "beginner")
       await inText(page).click()
       await expect(card(page).getByRole("textbox", { name: "Untertitel (Englisch)" })).toBeFocused()
+    })
+
+    test("a new Page starts in the section one opened last, and another place is one press away", async ({ page, site }) => {
+      await logIn(page, site)
+      await go(page, "Seiten")
+      await page.getByRole("main").getByRole("link", { name: "Neue Seite", exact: true }).click()
+      await expect(under(page)).toHaveValue("Oberste Ebene")
+      await page.getByRole("link", { name: "Abbrechen" }).click()
+      await unfold(page)
+      await page.getByRole("main").getByRole("link", { name: "Neue Seite", exact: true }).click()
+      await expect(under(page)).toHaveValue("Termine")
+      await page.getByRole("textbox", { name: "Titel" }).fill("Frankreich")
+      await under(page).click()
+      await page.getByRole("option", { name: /^Kontakt/ }).click()
+      await expect(under(page)).toHaveValue("Kontakt")
+      await expect(page.getByRole("textbox", { name: "Titel" })).toHaveValue("Frankreich")
+      if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/neue-seite-ort-${width}.png` })
+      await page.getByRole("button", { name: "Weiter" }).click()
+      await openSettings(page)
+      await expect(under(page)).toHaveValue("Kontakt")
+      await expect(card(page).locator(".addr-pre").first()).toHaveText("/kontakt/")
+
+      // A look at a Page counts as well, by the section it lies in.
+      await leave(page)
+      await openPage(page, "Brotbackkurs")
+      await leave(page)
+      await page.getByRole("main").getByRole("link", { name: "Neue Seite", exact: true }).click()
+      await expect(under(page)).toHaveValue("Termine")
+    })
+
+    test("each section has its own plus", async ({ page, site }) => {
+      await logIn(page, site)
+      await go(page, "Seiten")
+      const plus = tree(page).getByRole("link", { name: "Neue Seite unter „Termine“", exact: true })
+      const at = await plus.boundingBox()
+      expect(at?.height).toBeGreaterThanOrEqual(width === 390 ? 44 : 32)
+      await plus.click()
+      await expect(under(page)).toHaveValue("Termine")
     })
 
     test("the hint in the search for a target can be read to its end, also in an entry of a list", async ({ page, site }) => {

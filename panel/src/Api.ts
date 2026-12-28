@@ -120,6 +120,8 @@ const PageSummary = Schema.Struct({
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** Whether the menu has it. Only a Page whose Template has a switch for that has the key. */
+  inMenu: Schema.optionalKey(Schema.Boolean),
   /** The date its Template lists it by, null while it is empty. Only a Page of such a Template has the key. */
   date: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** What the list of its Area shows of it. Only a Page of an Area has the key. */

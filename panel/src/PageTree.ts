@@ -40,8 +40,14 @@ export const isMovable = (page: Api.PageSummary): boolean => page.path !== "home
 /** The Pages below a path, at any depth. */
 export const below = (pages: ReadonlyArray<Api.PageSummary>, path: string): ReadonlyArray<Api.PageSummary> => pages.filter((page) => page.path.startsWith(`${path}/`))
 
-/** What a person calls a Page in a list: by its title, and the first one by what it is, whatever its title says. */
-export const called = (page: Api.PageSummary): string => (page.path === "home" ? "Startseite" : (page.title ?? page.path))
+/** Where the Page lies that answers an address the Site doesn't have (src/Render/UrlTree.php). */
+export const MISSING = "404"
+
+/** What the Pages are for that have a part of their own on every Site. */
+export const purpose = ({ path }: Pick<Api.PageSummary, "path">): string | undefined => (path === "home" ? "Startseite" : path === MISSING ? "Hinweis bei falscher Adresse" : undefined)
+
+/** What a person calls a Page in a list: by its title, or by what it is for, whatever its title says. */
+export const called = (page: Api.PageSummary): string => purpose(page) ?? page.title ?? page.path
 
 /** The addresses the law gives a Page for, which somebody opens once in years. */
 const LEGAL = /^(?:impressum|datenschutz(?:erklaerung)?|barrierefreiheit(?:serklaerung)?|agb|widerruf(?:sbelehrung)?|cookies?)$/
@@ -92,7 +98,7 @@ const texts = new WeakMap<Searched, string>()
 const textOf = (page: Searched): string => {
   const known = texts.get(page)
   if (known !== undefined) return known
-  const text = plain(`${page.title ?? ""} ${url(page.path)}${page.path === "home" ? " Startseite" : ""}`)
+  const text = plain(`${page.title ?? ""} ${url(page.path)} ${purpose(page) ?? ""}`)
   texts.set(page, text)
   return text
 }
