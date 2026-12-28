@@ -1,6 +1,6 @@
 import { useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { ColourInput } from "./ColourInput.tsx"
 import { CustomInput } from "./CustomField.tsx"
@@ -455,21 +455,37 @@ function SelectInput({ field, path, controller }: EditorProps<Dump.SelectField>)
   )
 }
 
-/** A select that takes several options: a checkbox for each, stored in the Schema's order. */
+const ARROWS: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }
+
+/**
+ * A select that takes several options: a checkbox for each, stored in the Schema's order, as many beside each other
+ * as fit. They are one stop of Tab, and the arrow keys go through them, so many options keep nobody from what follows.
+ */
 function SeveralInput({ field, path, controller }: EditorProps<Dump.SelectField>) {
   const { value, setValue, props } = useInput(path, controller)
   const chosen: ReadonlyArray<unknown> = Array.isArray(value) ? value : []
+  const [at, setAt] = useState<string | null>(null)
+  const stop = at ?? field.options.find((option) => chosen.includes(option.value))?.value ?? field.options[0]?.value
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const by = ARROWS[event.key]
+    if (by === undefined) return
+    event.preventDefault()
+    const boxes = [...event.currentTarget.querySelectorAll("input")]
+    boxes[(boxes.findIndex((box) => box === document.activeElement) + by + boxes.length) % boxes.length]?.focus()
+  }
   return (
     <fieldset className="fld chks" aria-describedby={`${props.id}-about`} aria-invalid={props["aria-invalid"]}>
       <legend className="fld-l">
         {field.label}
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
-      <div className="chk-opts">
+      <div className="chk-opts" onKeyDown={onKeyDown}>
         {field.options.map((option) => (
           <label className="chk" key={option.value}>
             <input
               type="checkbox"
+              tabIndex={option.value === stop ? 0 : -1}
+              onFocus={() => setAt(option.value)}
               checked={chosen.includes(option.value)}
               onChange={(event) => {
                 const on = event.currentTarget.checked

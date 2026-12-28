@@ -871,9 +871,9 @@ input.in[type="time"] {
 }
 
 .chk-opts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 0 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 
 .chk {
@@ -883,6 +883,18 @@ input.in[type="time"] {
   min-height: 30px;
   font-size: calc(14.5px + var(--up));
   cursor: pointer;
+}
+
+/* From seven on they move closer, so that three of a few letters fit in a line of the card. */
+@media (pointer: fine) {
+  .chk-opts:has(> .chk:nth-child(7)) {
+    column-gap: 10px;
+  }
+  .chk-opts:has(> .chk:nth-child(7)) > .chk {
+    gap: 6px;
+    min-height: 26px;
+    font-size: calc(13px + var(--up));
+  }
 }
 
 .chk input {
