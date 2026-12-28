@@ -83,9 +83,9 @@ const actions = (nav: Nav.Nav, admin: boolean): { readonly toDo: ReadonlyArray<F
       go("Geplante Änderungen", "#/geplant", "clock", "einplanen zeitplan"),
       go("Passwort ändern", "#/passwort", "key", "kennwort"),
       go("Dein Name", "#/name", "people", "heißen umbenennen"),
-      go("Gesicht, Fingerabdruck und App", "#/anmeldung", "key", "anmeldung passkey face id windows hello authenticator einloggen handy zweiter nachweis"),
+      go("Gesicht, Fingerabdruck und Handy", "#/anmeldung", "key", "anmeldung passkey face id windows hello authenticator einloggen handy zweiter nachweis"),
       go("KI-Assistenten", "#/assistenten", "star", "claude chatgpt"),
-      ...(admin ? [go("Team", "#/konten", "people", "konto benutzer kollegin kollege jemanden einladen zugang beenden sperren passwort zurücksetzen vergessen handy verloren blatt"), go("Technik", "#/server", "list", "server")] : []),
+      ...(admin ? [go("Team", "#/konten", "people", "konto benutzer kollegin kollege jemanden einladen zugang beenden sperren passwort zurücksetzen vergessen handy verloren blatt"), go("Technik", "#/server", "list", "server alles in ordnung fehler problem sicherung backup prüfen")] : []),
     ],
   }
 }

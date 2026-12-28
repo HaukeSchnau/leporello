@@ -1,5 +1,5 @@
 import type * as Effect from "effect/Effect"
-import { type FormEvent, useState } from "react"
+import { type FormEvent, type ReactNode, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Problem } from "./Problem.tsx"
@@ -8,14 +8,25 @@ import { QrCode } from "./QrCode.tsx"
 /** Four characters at a time, as people type a key off the screen. */
 const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret
 
+const key = (secret: string) => (
+  <code className="totp-key" aria-label="Schlüssel">
+    {grouped(secret)}
+  </code>
+)
+
+/** Nobody can scan the screen they hold, so on a phone the app opens by a link. A school's touch screen counts as one too. */
+const ON_PHONE = window.matchMedia("(pointer: coarse)").matches
+
 /**
- * Sets up an authenticator app: the QR code and the key to type, shown this once, then a code from
- * the app to confirm it.
+ * Sets up the code from an app on the phone: the iPhone brings one, Android has none of its own. The QR code
+ * and the key to type are shown this once, then a code from the app confirms it.
  */
 export function TotpSetup(props: {
   readonly csrf: string
   /** Whether it is the way the screen recommends. */
   readonly first?: boolean
+  /** What it is, which its steps replace once they show. */
+  readonly children: ReactNode
   readonly onDone: (session: Api.Session) => unknown
   readonly onSignedOut: (failure: Api.Unauthorized) => unknown
 }) {
@@ -38,18 +49,44 @@ export function TotpSetup(props: {
   return (
     <div className="totp">
       {started === null ? (
-        <button className={props.first === true ? "btn-pri" : "btn-sec"} type="button" disabled={busy} onClick={() => void run(Api.startTotp(props.csrf), setStarted)}>
-          Authenticator-App einrichten
-        </button>
+        <>
+          <button className={props.first === true ? "btn-pri" : "btn-sec"} type="button" disabled={busy} onClick={() => void run(Api.startTotp(props.csrf), setStarted)}>
+            Code vom Handy einrichten
+          </button>
+          {props.children}
+        </>
       ) : (
         <form className="login" onSubmit={confirm}>
-          <p className="card-lead">Scanne den QR-Code mit deiner Authenticator-App, zum Beispiel der von Google, Microsoft oder deinem Passwortmanager.</p>
-          <QrCode content={started.uri} label="QR-Code für die Authenticator-App" />
-          <p className="card-lead">
-            Ist die App auf diesem Gerät, <a href={started.uri}>öffne sie hier</a>. Oder tipp diesen Schlüssel ein: <code className="totp-key" aria-label="Schlüssel">{grouped(started.secret)}</code>
-          </p>
+          {ON_PHONE ? (
+            <>
+              <p className="card-lead">
+                Auf dem iPhone öffnet sich die App „Passwörter“. Auf Android hol dir vorher „Google Authenticator“ aus dem Play Store. „Microsoft Authenticator“ geht auch.
+              </p>
+              <a className="btn-sec totp-open" href={started.uri}>
+                In der App öffnen
+              </a>
+              <p className="card-lead">Öffnet sich nichts, leg in der App selbst einen Eintrag mit diesem Schlüssel an: {key(started.secret)}</p>
+              <details className="lost">
+                <summary>Mit einem anderen Gerät scannen</summary>
+                <QrCode content={started.uri} label="QR-Code für dein Handy" />
+              </details>
+            </>
+          ) : (
+            <>
+              <ul className="totp-how">
+                <li>
+                  <b>iPhone:</b> Halte die Kamera auf das Quadrat und tipp auf den Hinweis. Die Ziffern stehen dann in der App „Passwörter“, die schon da ist.
+                </li>
+                <li>
+                  <b>Android:</b> Hol dir „Google Authenticator“ aus dem Play Store und scanne das Quadrat damit.
+                </li>
+              </ul>
+              <QrCode content={started.uri} label="QR-Code für dein Handy" />
+              <p className="hint">„Google Authenticator“ und „Microsoft Authenticator“ gibt es kostenlos für jedes Handy. Zum Eintippen statt Scannen: {key(started.secret)}</p>
+            </>
+          )}
           <label className="fld">
-            <span className="fld-l">Code aus der App</span>
+            <span className="fld-l">Sechs Ziffern vom Handy</span>
             <input className="in" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" required />
           </label>
           <button className="btn-pri" type="submit" disabled={busy}>

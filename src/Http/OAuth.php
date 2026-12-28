@@ -151,7 +151,7 @@ final readonly class OAuth
 
         return match (SecondFactor::of($this->site)->afterPassword($account)) {
             Stage::Full => $back(['code' => Grants::of($this->site)->issueCode($client, $p['redirect_uri'], $p['code_challenge'], $account)]),
-            Stage::Enrol => $this->consentPage(403, $client, $p, 'Du verwaltest Zugänge. Richte dafür bitte zuerst im Panel deinen zweiten Nachweis ein.'),
+            Stage::Enrol => $this->consentPage(403, $client, $p, 'Du verwaltest Zugänge. Melde dich dafür bitte zuerst auf eurer Website unter /panel an und richte den zweiten Nachweis ein.'),
             Stage::SecondFactor => $this->factorPage(200, $client, $p, Sessions::of($this->site)->start($account, Stage::SecondFactor)[0], $account),
         };
     }
@@ -207,7 +207,7 @@ final readonly class OAuth
             . ($error === '' ? '' : '<p class="error" role="alert">' . self::h($error) . '</p>')
             . (in_array('totp', $methods, true)
                 ? '<form method="post" action="' . self::AUTHORIZE . '">' . $hidden
-                    . '<label>Code aus der Authenticator-App<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required autofocus></label>'
+                    . '<label>Code aus der App auf deinem Handy<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required autofocus></label>'
                     . '<div class="actions"><button name="decision" value="allow">Erlauben</button></div></form>'
                 : '')
             . (in_array('passkey', $methods, true)
@@ -248,7 +248,7 @@ final readonly class OAuth
 
         return self::page($status, 'Zugriff erlauben', '<p class="lead"><strong>' . self::h($client->host) . '</strong> möchte auf ' . self::h($this->site->config()->hosts[0]) . ' zugreifen.</p>'
             . ($client->name === null ? '' : '<p>Es nennt sich „' . self::h($client->name) . '“.</p>')
-            . '<p>Es darf Seiten lesen und Änderungen vorschlagen. Jede Änderung gibst du im Panel frei.</p>'
+            . '<p>Es darf Seiten lesen und Änderungen vorschlagen. Jede Änderung gibst du selbst frei.</p>'
             . '<p>Veröffentlichen darf es nicht.</p>'
             . ($error === '' ? '' : '<p class="error" role="alert">' . self::h($error) . '</p>')
             . '<form method="post" action="' . self::AUTHORIZE . '">' . $hidden

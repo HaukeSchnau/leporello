@@ -208,7 +208,7 @@ for (const width of [1440, 390]) {
         await page.goto(`${site.url}/panel/#/passwort`)
         await expect(main(page).getByLabel("Bisheriges Passwort")).toBeVisible()
         await page.goto(`${site.url}/panel/#/anmeldung`)
-        await expect(main(page).getByRole("heading", { name: "Authenticator-App" })).toBeVisible()
+        await expect(main(page).getByRole("heading", { name: "Code vom Handy" })).toBeVisible()
         await expect(main(page).getByLabel("Bisheriges Passwort")).toHaveCount(0)
       })
     })

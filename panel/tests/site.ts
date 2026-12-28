@@ -449,7 +449,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         url,
         code,
         secondFactor: async (page) => {
-          await page.getByLabel("Code aus der Authenticator-App").fill(await code())
+          await page.getByLabel("Code aus der App auf deinem Handy").fill(await code())
           await page.getByRole("button", { name: "Bestätigen" }).click()
         },
         assistant: async (tool, args) => {
