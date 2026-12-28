@@ -89,7 +89,7 @@ A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Sc
 _Avoid_: thumbnail, format, aspect ratio (as a noun for it)
 
 **Focus**:
-The point of a photo that stays visible wherever it is cut. It belongs to the photo, not to a place that shows it. The panel asks "Was immer zu sehen sein soll".
+What of a photo stays visible wherever it is cut: a point, or the whole photo, with its edges' colours going on around it. It belongs to the photo, not to a place that shows it. The panel asks "Was immer zu sehen sein soll" and offers "Ganzes Foto zeigen".
 _Avoid_: focal point, hotspot, anchor
 
 **Entry**:

@@ -220,6 +220,9 @@ const focusAfter = (editor: TipTap, id: string) => {
   editor.view.focus()
 }
 
+/** Up to how many characters a text is a short one, which needs no large box. */
+const SHORT = 400
+
 export const Modal = (props: { readonly title: string; readonly className?: string; readonly onClose: () => void; readonly children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -251,17 +254,19 @@ function LinkDialog(props: { readonly href: string | null; readonly onSet: (href
     setMissing(href === null)
   }
   return (
-    <Modal title="Wohin führt der Link?" onClose={props.onClose}>
+    <Modal title="Wohin führt der Link?" className="dlg-steady" onClose={props.onClose}>
       <form onSubmit={submit}>
-        <LinkPicker
-          value={href}
-          autoFocus
-          problem={missing ? "Wähl aus, wohin der Link führen soll." : undefined}
-          onChange={(next) => {
-            setHref(next)
-            setMissing(false)
-          }}
-        />
+        <div className="dlg-scroll">
+          <LinkPicker
+            value={href}
+            autoFocus
+            problem={missing ? "Wähl aus, wohin der Link führen soll." : undefined}
+            onChange={(next) => {
+              setHref(next)
+              setMissing(false)
+            }}
+          />
+        </div>
         <div className="dlg-b">
           <button className="btn-pri" type="submit">
             Link setzen
@@ -335,6 +340,7 @@ function RichTextEditor(props: InputProps & { readonly holds: RichText.Holds }) 
           "aria-labelledby": props.labelledBy,
           "aria-describedby": props.describedBy,
           "aria-invalid": String(props.invalid),
+          ...((props.field.maxLength ?? Infinity) <= SHORT ? { "data-short": "" } : {}),
         },
       },
       onUpdate: ({ editor, transaction }) => {
@@ -531,8 +537,8 @@ export function RichTextTools(
 
 function EmbedDialog(props: { readonly title: string; readonly onRemove: () => void; readonly onClose: () => void; readonly children: ReactNode }) {
   return (
-    <Modal title={props.title} onClose={props.onClose}>
-      {props.children}
+    <Modal title={props.title} className="dlg-steady" onClose={props.onClose}>
+      <div className="dlg-scroll">{props.children}</div>
       <div className="dlg-b">
         <button className="btn-pri" type="button" onClick={props.onClose}>
           Fertig

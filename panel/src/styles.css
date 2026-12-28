@@ -1395,10 +1395,6 @@ p.hint {
   gap: 0 12px;
 }
 
-.li-fs .fld {
-  margin-bottom: 6px;
-}
-
 .li-fs > .fe:has(.rt, .tg) {
   grid-column: 1 / -1;
 }
@@ -1434,7 +1430,6 @@ p.hint {
   justify-content: space-between;
   font-size: calc(12px + var(--up));
   color: var(--c-mute);
-  min-height: 1.45em;
 }
 
 .count {
@@ -1699,7 +1694,6 @@ p.hint {
 }
 
 .rt-body {
-  min-height: 4.5em;
   padding: 4px 0 8px;
   font-size: calc(14.5px + var(--up));
   line-height: 1.5;
@@ -1710,9 +1704,6 @@ p.hint {
 
 /* A text grows by several lines at once, so that what stands below it seldom moves. Where the browser can't, by each line. */
 @supports (height: calc-size(auto, round(up, size, 1px))) {
-  .rt-body {
-    height: calc-size(auto, round(up, size, 4lh));
-  }
   .grow[data-lines]::after {
     height: calc-size(auto, round(up, size, 4lh));
   }
@@ -2872,9 +2863,6 @@ video.player {
 }
 .vt-opt:has(:checked) {
   box-shadow: inset 0 0 0 1.5px var(--c-ink);
-}
-.vt-opt:has(:checked) .vt-name::after {
-  content: " ✓" / "";
 }
 .vt-opt:has(:focus-visible) {
   outline: 2px solid var(--c-ink);

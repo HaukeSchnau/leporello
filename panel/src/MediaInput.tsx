@@ -65,6 +65,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
   const isElsewhere = useAtomValue(Shown.isElsewhereAtom(chosen?.id ?? ""))
   // The server refuses a photo without a description here, and the box for it says so.
   const needsAlt = field.requireAlt === true && chosen !== undefined && alt === null
+  const other = onlyImages ? "Anderes Foto hochladen" : "Andere Datei hochladen"
   const message = needsAlt ? undefined : problem
 
   return (
@@ -73,8 +74,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
         {field.label}
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
-      <div className="img-now">
-        {value === null && onlyImages && <span className="img-thumb" />}
+      <div className="img-now" data-kind={onlyImages ? "photo" : "file"}>
         <span className="img-name">
           {shown ??
             (Predicate.isString(value)
@@ -84,11 +84,9 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
               : onlyImages
                 ? "Kein Foto"
                 : "Keine Datei")}
-          {isMissed && <small className="hint"> Fast alle anderen haben hier {onlyImages ? "ein Foto" : "eine Datei"}.</small>}
           {chosen !== undefined && !onlyImages && <small className="hint"> {Kind.measures(chosen.record.file)}</small>}
         </span>
       </div>
-      {chosen?.url != null && <Player type={chosen.type} url={chosen.url} name={nameOf(chosen)} />}
       <div className="img-acts">
         <label className="btn-sm img-up" data-busy={busy ? "" : undefined}>
           <input
@@ -101,7 +99,9 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
               if (file !== undefined) send(file)
             }}
           />
-          {value === null ? (onlyImages ? "Foto hochladen" : "Datei hochladen") : onlyImages ? "Anderes Foto hochladen" : "Andere Datei hochladen"}
+          <span className="wide" data-other={other}>
+            {value === null ? (onlyImages ? "Foto hochladen" : "Datei hochladen") : other}
+          </span>
         </label>
         <button ref={pick} className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setPicking(true)}>
           {onlyImages ? "Aus den Fotos wählen" : "Aus den Dokumenten wählen"}
@@ -113,6 +113,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
           </button>
         )}
       </div>
+      {chosen?.url != null && <Player type={chosen.type} url={chosen.url} name={nameOf(chosen)} />}
       <UploadList uploads={controller.uploads} place={place} />
       {picking && (
         <FileWindow
@@ -156,13 +157,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
           )}
         </FileWindow>
       )}
-      {/* Below the buttons: it comes with the library, and must not push them away from under a press. While another
-          photo is on its way, what someone types would describe the one that goes. */}
-      {isPhoto && !busy && isElsewhere && (
-        <p className="hint" role="note">
-          Auf dieser Seite selbst ist das Foto nicht zu sehen{(field.crops ?? []).length > 0 && ", nur dort, wo andere Seiten sie ankündigen"}.
-        </p>
-      )}
+      {/* While another photo is on its way, what someone types would describe the one that goes. */}
       {isPhoto && !busy && <PhotoDetails key={chosen.id} file={chosen} shapes={field.crops ?? []} required={field.requireAlt === true} controller={controller} />}
       <div className="fld-about" id={`${id}-about`}>
         {message !== undefined ? (
@@ -171,6 +166,13 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
           </span>
         ) : (
           <>
+            {isMissed && <span className="hint">Fast alle anderen haben hier {onlyImages ? "ein Foto" : "eine Datei"}.</span>}
+            {/* Last of all, since it comes when the page beside the form has caught up. */}
+            {isPhoto && !busy && isElsewhere && (
+              <span className="hint" role="note">
+                Auf dieser Seite selbst ist das Foto nicht zu sehen{(field.crops ?? []).length > 0 && ", nur dort, wo andere Seiten sie ankündigen"}.
+              </span>
+            )}
             {library.kind === "failed" && <span className="hint">{onlyImages ? "Die Fotos ließen" : "Die Dateien ließen"} sich gerade nicht laden.</span>}
             {library.kind === "loaded" && !onlyImages && (
               <span className="hint">

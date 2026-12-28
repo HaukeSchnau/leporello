@@ -115,6 +115,9 @@ export function Status({ controller, title, page, editing }: { readonly controll
         )}
       </div>
       <div className="bar-acts">
+        {/* First of all, so that it comes and goes without moving the others. Before it is online, the draft is dropped
+            here, and after that, what was put online is taken back. */}
+        {done?.kind === "published" && !done.draft.created ? <RevertButton published={done} title={title} controller={controller} /> : hasDraft && done?.kind !== "published" ? <Discard editing={editing} controller={controller} /> : <span className="btn-sec bar-room" aria-hidden="true" />}
         {done?.kind === "published" && done.draft.created ? (
           // A new Page goes off the Website and stays in the list: nothing anyone wrote is at stake.
           <TakeOffline controller={controller} below={undefined} className="btn-sec" />
@@ -127,8 +130,6 @@ export function Status({ controller, title, page, editing }: { readonly controll
             Schritt zurück
           </button>
         )}
-        {/* Before it is online, the draft is dropped here, and after that, what was put online is taken back. */}
-        {done?.kind === "published" && !done.draft.created ? <RevertButton published={done} title={title} controller={controller} /> : hasDraft && done?.kind !== "published" && <Discard editing={editing} controller={controller} />}
         <VerlaufButton editing={editing} />
         <PlanButton disabled={!stand.ready || moved.length > 0} isReady={() => !controller.showObstacles()} />
         <Press className="btn-pub" running={doing === "publish"} onPress={() => void controller.publish().then(showWhyNot)} disabled={!stand.ready}>
@@ -139,16 +140,24 @@ export function Status({ controller, title, page, editing }: { readonly controll
   )
 }
 
+const DISCARD = "Änderungen verwerfen"
+
 /** Drops the draft, wherever one is and however old it is, with one question. */
 function Discard({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   const [asking, setAsking] = useState(false)
   const waiting = useAtomValue(Editor.countAtom)
   // On a Page that is online, "Entwurf" sounded like the whole of it.
-  const what = editing.created ? "Entwurf verwerfen" : waiting === 1 ? "Änderung verwerfen" : "Änderungen verwerfen"
+  const what = editing.created ? "Entwurf verwerfen" : waiting === 1 ? "Änderung verwerfen" : DISCARD
   return (
     <>
       <button className="btn-sec btn-names" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
-        {what}
+        {editing.created ? (
+          what
+        ) : (
+          <span className="wide" data-other={DISCARD}>
+            {what}
+          </span>
+        )}
       </button>
       {asking && (
         <Modal title={`${what}?`} onClose={() => setAsking(false)}>
@@ -227,9 +236,11 @@ export function TakeOffline(props: { readonly controller: Editor.Controller; rea
 
 const KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $status: Visibility.QUESTION, $file: "Fassung", $media: "Datei" }
 
+const FILE_FIELDS: Readonly<Record<string, string>> = { alt: "Beschreibung des Bildes", focus: "Ausschnitt des Fotos" }
+
 /** A Field's label in the Formular, with its language when it is a Translation. */
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string, at = labelAt) =>
-  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
+  page !== undefined ? (FILE_FIELDS[field] ?? "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 
 /** What a conflict calls the place it is at. */
 export const conflictAt = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) => labelOf(editing, field, lang, page, spokenAt)
