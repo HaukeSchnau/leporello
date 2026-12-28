@@ -100,7 +100,7 @@ for (const width of [1440, 390]) {
 
       await row.getByLabel("Neue Fassung für Preisliste").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
 
-      await expect(toast(page)).toContainText("Die neue Fassung ist online, überall, wo die Datei steht.")
+      await expect(toast(page)).toContainText("Die neue Fassung ist online, überall, wo die Datei steht. Alte Links führen ab jetzt zur neuen Datei.")
       expect(await fileOf(site, PREISLISTE)).not.toBe(before)
       await expect(row).toContainText("Stand heute")
       await shot(page, "neue-fassung", width)
@@ -127,7 +127,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Deutsch" }).getByRole("textbox")).toHaveCount(1)
       const earlier = file.getByRole("list", { name: "Frühere Fassungen" }).getByRole("listitem")
       await expect(earlier).toHaveCount(1)
-      await expect(earlier.getByRole("link", { name: "Ansehen" })).toHaveAttribute("href", `/media/${PREISLISTE}/${before}`)
+      await expect(earlier.getByRole("link", { name: "Ansehen" })).toHaveAttribute("href", `/panel/api/media/${PREISLISTE}/file?name=${before}`)
       await shot(page, "dokument", width)
       await earlier.getByRole("button", { name: "Zurückholen" }).click()
       await expect(toast(page)).toContainText("Die frühere Fassung ist wieder online")

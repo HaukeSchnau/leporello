@@ -41,6 +41,111 @@ trait PastPictures
         }
     }
 
+    public function testAReplacedPhotoIsPublicNoMoreAndItsAddressLeadsToTheNewOne(): void
+    {
+        $photo = $this->importPhoto('klasse', 1200);
+        $old = $this->publicFiles($photo);
+        self::assertNotSame([], $old);
+        $this->assertPublic($photo, $old);
+
+        $this->replacePhoto($photo, 1600);
+
+        $new = array_values(array_diff($this->publicFiles($photo), $old));
+        $this->assertPublic($photo, $new);
+        foreach ($old as $name) {
+            $visitor = $this->get("/media/$photo/$name");
+            self::assertSame(302, $visitor['status'], $name);
+            $to = self::string($visitor['headers']['location'] ?? null);
+            self::assertContains(basename($to), $new);
+            if (preg_match('/-(\d+)\.(\w+)\z/', $name, $width) === 1) {
+                self::assertMatchesRegularExpression('/-\d+\.' . $width[2] . '\z/', $to, "$name has a width, and so has what stands for it.");
+            }
+            $this->assertOnlyForThePanel("/panel/api/media/$photo/file?name=$name");
+        }
+        $versions = $this->pictures($this->panel('GET', "media/$photo")['body'], $photo);
+        self::assertCount(2, array_filter($versions, static fn (string $address): bool => str_starts_with($address, '/panel/')), 'The replaced version and its thumbnail.');
+        self::assertStringStartsWith('/panel/', $this->pictures($this->panel('GET', "media/$photo/history/1")['body'], $photo)[0]);
+
+        $this->publishSet('user:x', [[$photo, '$file', $this->version($photo), $this->versionOf($photo, $old)]]);
+
+        $this->assertPublic($photo, $old);
+        foreach ($new as $name) {
+            self::assertSame(302, $this->get("/media/$photo/$name")['status'], 'Taken back, the new version is the one nobody gets.');
+        }
+    }
+
+    public function testAnEarlierVersionInADraftStaysHiddenUntilItIsOnline(): void
+    {
+        $photo = $this->importPhoto('klasse', 1200);
+        $old = $this->publicFiles($photo);
+        $this->replacePhoto($photo, 1600);
+        $new = array_values(array_diff($this->publicFiles($photo), $old));
+
+        $saved = $this->panel('PUT', "media/$photo/change-set", ['changeSet' => null, 'rev' => 0, 'changes' => [['field' => '$file', 'before' => $this->version($photo), 'after' => $this->versionOf($photo, $old)]]]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $this->assertPublic($photo, $new);
+        foreach ($old as $name) {
+            self::assertSame(302, $this->get("/media/$photo/$name")['status'], 'Saving a draft puts nothing online.');
+        }
+        $set = self::decode($saved['body'])['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame(200, $this->panel('POST', "media/$photo/change-set/publish", ['changeSet' => $set['id'], 'rev' => $set['rev']])['status']);
+        $this->assertPublic($photo, $old);
+    }
+
+    public function testAPhotoExchangedInThePanelIsHiddenAtOnce(): void
+    {
+        $photo = $this->importPhoto('klasse', 1200);
+        $old = $this->publicFiles($photo);
+
+        $stored = $this->request('PUT', "/panel/api/media/$photo/file", $this->anna + ['Content-Type' => 'application/octet-stream', 'X-Leporello-File-Name' => 'neu.jpg'], self::photo(900, 600));
+
+        self::assertSame(201, $stored['status'], $stored['body']);
+        $this->assertPublic($photo, array_values(array_diff($this->publicFiles($photo), $old)));
+        foreach ($old as $name) {
+            self::assertSame(302, $this->get("/media/$photo/$name")['status'], $name);
+        }
+    }
+
+    public function testAnUpdateHidesTheOldVersionsAReleaseBeforeLeftPublic(): void
+    {
+        $photo = $this->importPhoto('klasse', 1200);
+        $old = $this->publicFiles($photo);
+        $this->replacePhoto($photo, 1600);
+        // As a release before this one leaves it: no marks, and rules that know of none.
+        array_map(unlink(...), glob("$this->site/media/*/*.old") ?: []);
+        $rules = $this->read('.htaccess');
+        file_put_contents("$this->site/.htaccess", str_replace("RewriteCond %1%2.old !-f\n", '', $rules));
+
+        $this->get('/kontakt/?update');
+
+        self::assertSame($rules, $this->read('.htaccess'));
+        foreach ($old as $name) {
+            self::assertSame(302, $this->get("/media/$photo/$name")['status'], $name);
+        }
+    }
+
+    public function testAReplacementCutShortHidesTheOldVersionOnceItIsFinished(): void
+    {
+        $photo = $this->importPhoto('klasse', 1200);
+        $old = $this->publicFiles($photo);
+        file_put_contents("$this->site/neu.jpg", self::photo(1600, 900));
+        [, , $trace] = $this->leporello(['media:replace', $photo, 'neu.jpg'], ['LEPORELLO_TEST_TRACE' => '1']);
+        self::assertSame(1, preg_match('/crash point (\d+) mediaWritten /', $trace, $point), $trace);
+        $other = $this->importPhoto('andere', 1100);
+        $before = $this->publicFiles($other);
+
+        self::assertNotSame(0, $this->leporello(['media:replace', $other, 'neu.jpg'], ['LEPORELLO_TEST_CRASH_AT' => $point[1]])[0]);
+        self::assertSame(0, $this->leporello(['due'])[0]);
+
+        foreach ([[$photo, $old], [$other, $before]] as [$id, $names]) {
+            foreach ($names as $name) {
+                self::assertSame(302, $this->get("/media/$id/$name")['status'], "$id/$name");
+            }
+        }
+    }
+
     public function testTheRouteGivesNothingButStoredFiles(): void
     {
         $photo = $this->importPhoto('sommerfest', 40);
@@ -49,6 +154,61 @@ trait PastPictures
             self::assertSame(404, $this->panel('GET', "media/$photo/file?name=" . rawurlencode($name))['status'], $name);
         }
         self::assertSame(404, $this->panel('GET', 'media/..%2f..%2fstorage/file?name=x')['status']);
+    }
+
+    /**
+     * What a visitor gets of a photo. nginx sends the request to PHP, which hands out no media, so there it is nothing, and
+     * never the old version.
+     *
+     * @param list<string> $names
+     */
+    private function assertPublic(string $photo, array $names): void
+    {
+        foreach ($names as $name) {
+            Assert::assertSame(self::SERVES_MEDIA ? 200 : 404, $this->get("/media/$photo/$name")['status'], "$name: " . $this->serverLog());
+        }
+    }
+
+    /** @return list<string> every picture stored for the file, of any version */
+    private function publicFiles(string $photo): array
+    {
+        return array_map(basename(...), glob("$this->site/media/$photo/*.{jpg,webp}", GLOB_BRACE) ?: []);
+    }
+
+    /** @param int<3, max> $width */
+    private function replacePhoto(string $photo, int $width): void
+    {
+        file_put_contents("$this->site/neu.jpg", self::photo($width, max(1, intdiv($width, 2))));
+        [$exitCode, $stdout] = $this->leporello(['media:replace', $photo, 'neu.jpg']);
+        Assert::assertSame(0, $exitCode, $stdout);
+    }
+
+    private function version(string $photo): mixed
+    {
+        return $this->pageAsJson("media/$photo/media.json")->file ?? null;
+    }
+
+    /**
+     * The version that these files are of, as the log's first entry on the photo holds it.
+     *
+     * @param list<string> $names
+     */
+    private function versionOf(string $photo, array $names): mixed
+    {
+        $then = json_decode($this->panel('GET', "media/$photo/history/1")['body']);
+        Assert::assertInstanceOf(\stdClass::class, $then);
+        Assert::assertInstanceOf(\stdClass::class, $then->record);
+        Assert::assertInstanceOf(\stdClass::class, $then->record->file);
+        Assert::assertContains($then->record->file->name, $names);
+
+        return $then->record->file;
+    }
+
+    private static function string(mixed $value): string
+    {
+        Assert::assertIsString($value);
+
+        return $value;
     }
 
     /** The address gives a picture to whoever is logged in, and nothing to anyone else. */

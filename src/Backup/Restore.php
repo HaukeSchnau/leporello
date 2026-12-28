@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\Publish;
 use Leporello\ContentError;
 use Leporello\Content\Ids;
+use Leporello\Media\Library;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\SiteFiles;
@@ -60,6 +61,7 @@ final readonly class Restore
             }
             // The where-used index counts seqs of the log it was built from, which is not this one.
             (new Uses($site->content, $files))->forget();
+            Library::of($site)->settleAll();
 
             $count = static fn (string $pattern): int => count(preg_grep($pattern, array_keys($entries)) ?: []);
             $decoded = json_decode($entries[self::FORMAT], true);

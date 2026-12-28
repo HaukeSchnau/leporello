@@ -130,8 +130,8 @@ final readonly class PanelApi
     }
 
     /**
-     * The file that `GET media/<id>/file?name=<stored name>` asks for, which no visitor gets: a deleted one while its
-     * bytes are kept. It is for whoever is logged in. Every other request is answer()'s.
+     * The file that `GET media/<id>/file?name=<stored name>` asks for, which no visitor gets: a deleted one or an old
+     * version, while its bytes are kept. It is for whoever is logged in. Every other request is answer()'s.
      *
      * @return string|array{int, string, array<string, string>}|null its path, the answer that refuses it, or null for another request
      */
@@ -1007,7 +1007,7 @@ final readonly class PanelApi
         $headers = self::PREVIEW_HEADERS;
         try {
             $publish = Publish::of($this->site, $this->site->schema());
-            $library = $publish->media()->library([...$changes, ...$arriving]);
+            $library = $publish->media()->library([...$changes, ...$arriving])->forPanel();
             // A new Page has its place among the others, with a way to it, as it will once it is live.
             $isNew = $this->livePages()->pathOf($id) === null;
             $tree = $isNew ? UrlTree::of($this->site, $publish->previewAll(UrlState::pagesIn($this->site->content, $this->site->schema()->translationLanguages()), $changes), [$id]) : null;
@@ -1134,7 +1134,7 @@ final readonly class PanelApi
         $drafts = $sets->drafts(self::author($account));
         // What the person is sending is theirs to use before the last file is there and all go live.
         $arriving = $sets->arriving(self::author($account));
-        $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving);
+        $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving)->forPanel();
         $pages = $this->livePages()->all($this->site->schema());
         $since = new Replacements($this->site);
         $media = [];
@@ -1161,7 +1161,7 @@ final readonly class PanelApi
     private function mediaFile(Account $account, string $id): array
     {
         $this->bring($account, $id);
-        $library = Library::of($this->site);
+        $library = Library::of($this->site)->forPanel();
         $file = $library->get($id);
         if ($file === null) {
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
@@ -1232,7 +1232,7 @@ final readonly class PanelApi
     private function newVersion(Request $request, Account $account, string $id): array
     {
         $this->bring($account, $id);
-        $library = Library::of($this->site);
+        $library = Library::of($this->site)->forPanel();
         $current = $library->get($id)?->file();
         if ($current === null) {
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
@@ -1479,7 +1479,7 @@ final readonly class PanelApi
             return self::published($answer);
         }
         // One that waits has no record in the folder yet.
-        $library = Library::of($this->site)->with([$file->id => $file]);
+        $library = Library::of($this->site)->with([$file->id => $file])->forPanel();
         $entry = ['media' => self::mediaEntry($library, $file)];
         if ($answer['result'] === 'known') {
             return self::json(200, $entry + ['known' => true]);

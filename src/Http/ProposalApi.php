@@ -244,7 +244,7 @@ final readonly class ProposalApi
             'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
         ];
-        $library = $this->publish->media()->library($set->changes);
+        $library = $this->publish->media()->library($set->changes)->forPanel();
         try {
             return [200, (new Renderer($this->site, UrlTree::of($this->site, $after), $library))->preview($page), $headers];
         } catch (\Throwable $e) {

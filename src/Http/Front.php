@@ -12,6 +12,8 @@ use Leporello\Doctor;
 use Leporello\Forms\Inbox;
 use Leporello\Forms\Outcome;
 use Leporello\Mcp\Server;
+use Leporello\Media\Library;
+use Leporello\Media\Upload;
 use Leporello\Render\Feed;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\OldAddresses;
@@ -28,6 +30,9 @@ use Leporello\SiteFiles;
  */
 final class Front
 {
+    /** A version of a media file, or one of its widths, by the name it was stored under. */
+    private const string MEDIA = '~\A/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:' . Upload::EXTENSION . '))\z~';
+
     public static function serve(string $webspace, string $release): void
     {
         ini_set('display_errors', '0');
@@ -159,6 +164,13 @@ final class Front
             }
 
             return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
+        if (preg_match(self::MEDIA, $path, $media) === 1) {
+            // The web server hands out the current version itself, and PHP hears of the others.
+            $current = Library::of($site)->insteadOf($media[1], $media[2]);
+            if ($current !== null) {
+                return [302, self::statusPage('Found'), ['Location' => $current]];
+            }
         }
         $page = static fn (Renderer $renderer, ?Outcome $outcome = null): array => self::page($site, $path, $renderer, $cache, $outcome);
         if ($previewCookie === '') {

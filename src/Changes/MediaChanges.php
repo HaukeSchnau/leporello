@@ -226,9 +226,8 @@ final readonly class MediaChanges
                 continue;
             }
             $after = $this->applied($now, array_filter($fileChanges, fn (FieldChange $change): bool => Json::equal($this->value($now, $change), $change->before)));
-            if ($now->toJson() !== $after->toJson()) {
-                $this->library->write($after);
-            }
+            // One that a crash cut short after its record was written still lacks the marks of its old versions.
+            $now->toJson() !== $after->toJson() ? $this->library->write($after) : $this->library->settle($id);
         }
     }
 
