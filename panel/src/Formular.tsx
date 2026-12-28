@@ -17,7 +17,7 @@ import { LinkPicker } from "./LinkPicker.tsx"
 import { ListInput } from "./List.tsx"
 import { MediaInput } from "./MediaInput.tsx"
 import { PagesInput } from "./PagesInput.tsx"
-import { Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
+import { DeletePage, Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { afterPress } from "./Scroll.ts"
@@ -122,7 +122,14 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
         {tab === "page" ? (
-          page
+          <>
+            {page}
+            {template?.area !== undefined && !editing.created && section === null && (
+              <div className="page-del page-end">
+                <DeletePage editing={editing} controller={controller} pages={props.pages} template={template} />
+              </div>
+            )}
+          </>
         ) : (
           <PageSettings editing={editing} controller={controller} pages={props.pages} template={template}>
             <FieldList fields={settings} at={(name) => name} controller={controller} />
