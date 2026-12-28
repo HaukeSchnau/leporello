@@ -23,6 +23,7 @@ import { Link } from "./Link.ts"
 import { LinkPicker, useTargets } from "./LinkPicker.tsx"
 import { Menu, MenuItem } from "./Menu.tsx"
 import { RichText } from "./RichText.ts"
+import { showModal } from "./Scroll.ts"
 
 // One TipTap editor per rich text Field. Its schema holds only the nodes, marks and heading levels
 // the Field allows, so nothing else can be typed or pasted. The panel keeps one undo history, the
@@ -232,7 +233,28 @@ export const Modal = (props: { readonly title: string; readonly className?: stri
   useEffect(() => {
     // What scrolls can take the focus too, and would get it before the first box inside it.
     ref.current?.querySelector(".dlg-scroll :is(input, select, textarea, button):enabled")?.setAttribute("autofocus", "")
-    ref.current?.showModal()
+    showModal(ref.current)
+    const [dialog, content] = [ref.current, ref.current?.querySelector(".dlg-scroll")]
+    if (dialog === null || content == null || !dialog.classList.contains("dlg-steady")) return
+    // It keeps its height while someone writes. It has what its content needs as it opens, and again when that gets more photos.
+    const fit = (top: number) => {
+      const needs = dialog.offsetHeight + content.scrollHeight - content.clientHeight
+      if (content.scrollHeight > content.clientHeight) dialog.style.height = `min(${needs}px, calc(100dvh - ${top + 16}px))`
+    }
+    fit(16)
+    const count = () => content.querySelectorAll(".li, .cap").length
+    let entries = count()
+    const grown = new MutationObserver(() => {
+      const [before, now] = [entries, count()]
+      entries = now
+      if (now <= before) return
+      // Its top stays, with the buttons there.
+      const { top } = dialog.getBoundingClientRect()
+      dialog.style.marginTop = `${top}px`
+      fit(top)
+    })
+    grown.observe(content, { childList: true, subtree: true })
+    return () => grown.disconnect()
   }, [])
   return (
     <dialog
