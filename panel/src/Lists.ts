@@ -44,9 +44,11 @@ export const plus = (list: Dump.ListField): string => `+ ${nounOf(list) ?? "Eint
 export const called = (list: Dump.ListField, name: string | undefined, position: number): string =>
   name === undefined ? nth(list, position) : nounOf(list) === undefined ? `„${name}“` : `${nounOf(list)} „${name}“`
 
-/** What an entry still lacks, by its label, or undefined when that is not a Field of its own. */
-export const lacks = (list: Dump.ListField, item: FieldPath.Item): string | undefined =>
-  Dump.shown(list.fields, item.fields).find((field) => field.required === true && (item.fields[field.name] ?? null) === null)?.label
+/** The labels of the Fields of its own that an entry still lacks. */
+export const missing = (list: Dump.ListField, item: FieldPath.Item): ReadonlyArray<string> =>
+  Dump.shown(list.fields, item.fields)
+    .filter((field) => field.required === true && (item.fields[field.name] ?? null) === null)
+    .map((field) => field.label)
 
 export interface Place {
   readonly path: string

@@ -76,4 +76,18 @@ export const ofItem = (list: Dump.ListField, item: FieldPath.Item, titleOf: Titl
   )
 }
 
+/** What a Section is about: its first heading or words, else those of its first entry that has some, such as the first of several cards. */
+export const ofSection = (fields: ReadonlyArray<Dump.Field>, values: Readonly<Record<string, unknown>>, titleOf: TitleOf = () => undefined): string | undefined => {
+  const own = words(fields, values)
+  if (own !== undefined) return own
+  for (const field of Dump.shown(fields, values)) {
+    if (field.type !== "list") continue
+    for (const item of FieldPath.items(values[field.name])) {
+      const name = ofItem(field, item, titleOf) ?? ofSection(field.fields, item.fields, titleOf)
+      if (name !== undefined) return name
+    }
+  }
+  return undefined
+}
+
 export * as Names from "./Names.ts"

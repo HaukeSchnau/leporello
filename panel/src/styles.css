@@ -2716,6 +2716,16 @@ video.player {
   pointer-events: auto;
 }
 
+.canvas-tools[data-below] {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+}
+.canvas-tools[data-below] > .canvas-bar {
+  top: auto;
+  bottom: 12px;
+}
+
 .canvas-bar .rt-tools {
   padding: 5px 0;
 }
@@ -3598,8 +3608,21 @@ dl.vs-times dd {
   top: -14px;
 }
 /* The card opens right below the last Section on a phone. */
-.sc-insert[data-end] .sc-plus {
+.sc-insert[data-end="card"] .sc-plus {
   top: -32px;
+}
+/* After the last Section the button has room of its own and says what it does. */
+.sc-insert[data-end="room"] .sc-plus {
+  right: auto;
+  left: 50%;
+  top: 14px;
+  height: 32px;
+  padding: 0 14px 0 10px;
+  border-radius: 16px;
+  font-size: calc(13.5px + var(--up));
+  white-space: nowrap;
+  translate: -50% 0;
+  opacity: 1;
 }
 .sc-handle {
   top: 20px;
@@ -4817,6 +4840,10 @@ a.row-a:hover,
 .end-day {
   justify-self: start;
 }
+.li-until {
+  grid-column: 1 / -1;
+  margin: 0 0 12px;
+}
 .li-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4887,7 +4914,22 @@ a.row-a:hover,
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+/* A long outline scrolls, and the button at its end stays in sight. */
+.outline > .ol-stack:last-child > .ol-kit {
+  position: sticky;
+  bottom: -12px;
+  z-index: 1;
+  padding: 8px 0 12px;
+  background: var(--c-bg);
+}
+/* Where nothing hovers, the rail shows for the selected Section alone what can be done with it, so the names have room. */
+@media (min-width: 900px) and (not ((hover: hover) and (pointer: fine))) {
+  .ol-row:not(:has(> [aria-current])) > .ol-acts {
+    display: none;
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .ol-row > .ol-acts {

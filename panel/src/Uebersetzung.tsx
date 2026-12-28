@@ -150,7 +150,7 @@ const placeOf = (editing: Editor.Editing, path: string): Place => {
   const section = sections[at]
   const type = section === undefined ? undefined : editing.kit[section.type]
   return {
-    section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}`, says: (section === undefined ? undefined : Names.words(type?.fields ?? [], section.fields)) ?? type?.label ?? "" },
+    section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}`, says: (section === undefined ? undefined : Names.ofSection(type?.fields ?? [], section.fields)) ?? type?.label ?? "" },
     label: labelIn(type?.fields ?? [], rest.join("/"), section?.fields[rest[0] ?? ""]),
   }
 }

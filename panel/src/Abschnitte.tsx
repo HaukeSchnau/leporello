@@ -8,6 +8,7 @@ import { Editor } from "./Editor.ts"
 import { Lost } from "./Lost.ts"
 import { Menu, MenuItem } from "./Menu.tsx"
 import { Names } from "./Names.ts"
+import { Panel } from "./Panel.ts"
 import { Sections } from "./Sections.ts"
 import { SectionOpen, useFocus } from "./Uebersetzung.tsx"
 
@@ -100,7 +101,9 @@ function Row(props: {
   const name = type?.label ?? section.type
   const variant = type === undefined || section.variant === null || Object.keys(type.variants).length < 2 ? undefined : type.variants[section.variant]
   const label = sectionLabel(props.position)
-  const words = type === undefined ? undefined : Names.words(type.fields, section.fields)
+  const auth = useAtomValue(Panel.authAtom)
+  const titleOf = (id: string) => (auth.kind === "in" ? (auth.pages.find((page) => page.id === id)?.title ?? undefined) : undefined)
+  const words = type === undefined ? undefined : Names.ofSection(type.fields, section.fields, titleOf)
   return (
     <li
       ref={sortable.setNodeRef}

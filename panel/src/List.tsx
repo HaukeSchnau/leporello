@@ -133,6 +133,8 @@ const useTitles = (): Names.TitleOf => {
   return useCallback((id) => (id.startsWith("md_") ? files?.find((file) => file.id === id)?.title : pages?.find((page) => page.id === id)?.title) ?? undefined, [pages, files])
 }
 
+const AND = new Intl.ListFormat("de")
+
 const TEXT = "input:not([type=file], [type=checkbox], [type=radio]), textarea, [contenteditable=true]"
 
 const isEmpty = (box: HTMLElement) => (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement || box instanceof HTMLSelectElement ? box.value === "" : box.textContent === "")
@@ -200,7 +202,8 @@ function ItemCard(props: {
   }
   const open = opened || props.form === "open"
   const isTile = isTiled && !open
-  const lacking = incomplete ? Lists.lacks(list, item) : undefined
+  const missing = incomplete ? Lists.missing(list, item) : []
+  const lacking = missing[0]
   // What a picture lacks and has a box for says so there.
   const isSaid = isTile && captions.some((field) => field.label === lacking)
   const setEntry = (box: HTMLLIElement | null) => {
@@ -253,6 +256,11 @@ function ItemCard(props: {
       {isTile && describes && file !== undefined && <Caption file={file} controller={controller} />}
       {open && (
         <div className="li-fs">
+          {missing.length > 0 && (
+            <p className="hint li-until">
+              Auf der Seite zu sehen, sobald {AND.format(missing.map((label) => `„${label}“`))} ausgefüllt {missing.length === 1 ? "ist" : "sind"}.
+            </p>
+          )}
           <FieldList fields={list.fields} at={pathOf} controller={controller} />
         </div>
       )}

@@ -21,8 +21,13 @@ const DESK = 1280
 export function ViewSwitch() {
   const [view, setView] = useAtom(viewAtom)
   const registry = useContext(RegistryContext)
-  // Each Page opens as wide as there is room.
-  useEffect(() => () => registry.set(viewAtom, "work"), [registry])
+  // The view of a computer has no form, so the next Page opens with one. That of a phone stays until someone leaves it.
+  useEffect(
+    () => () => {
+      if (registry.get(viewAtom) === "desk") registry.set(viewAtom, "work")
+    },
+    [registry],
+  )
   if (useNarrow()) return null
   return (
     <div className="view" role="group" aria-label="So sieht die Seite aus">

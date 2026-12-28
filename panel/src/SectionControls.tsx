@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { Grip, KitMenu, moveSection, movesAloud, sectionLabel } from "./Abschnitte.tsx"
 import { Canvas } from "./Canvas.ts"
+import { useNarrow } from "./Dock.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Sections } from "./Sections.ts"
@@ -62,6 +63,13 @@ function Controls(props: Props & { readonly editing: Editor.Editing }) {
   )
   const hovered = useHovered(document)
   const selected = useAtomValue(Editor.selectedAtom)
+  const cardAt = useNarrow() ? selected : null
+  // The last Section of each stack has room below it for the button that adds one, unless the card is there.
+  const ends = stacks.flatMap(({ field, sections }) => sections.map((section) => `${field.name}/${section.id}`).findLast((path) => boxes.has(path)) ?? []).filter((path) => path !== cardAt).join(" ")
+  useLayoutEffect(() => {
+    Canvas.keepEnds(document, ends === "" ? [] : ends.split(" "))
+    return () => Canvas.keepEnds(document, [])
+  }, [document, ends])
   return (
     <div className="sc" role="group" aria-label="Abschnitte auf der Seite">
       {stacks.map(({ field, sections }) => (
@@ -71,6 +79,7 @@ function Controls(props: Props & { readonly editing: Editor.Editing }) {
           kit={editing.kit}
           controller={props.controller}
           near={[hovered, selected]}
+          cardAt={cardAt}
           position={(id) => sections.findIndex((section) => section.id === id) + 1}
           placed={sections.flatMap((section, index) => {
             const path = `${field.name}/${section.id}`
@@ -177,6 +186,8 @@ function Stack(props: {
   readonly near: ReadonlyArray<string | null>
   readonly position: (id: UniqueIdentifier) => number
   readonly placed: ReadonlyArray<Placed>
+  /** The Section right below which the card lies, on a narrow screen. */
+  readonly cardAt: string | null
 }) {
   const { field, controller, near, placed } = props
   const ids = placed.map((section) => section.id)
@@ -202,7 +213,7 @@ function Stack(props: {
         <Movable key={section.id} section={section} near={isNear(section)} />,
       ])}
       {last !== undefined && (
-        <Insert key="end" position={last.position + 1} top={last.box.bottom} end near={isNear(last)} field={field} kit={props.kit} onAdd={insert(last.position + 1)} />
+        <Insert key="end" position={last.position + 1} top={last.box.bottom} end={props.cardAt === last.path ? "card" : "room"} near={isNear(last)} field={field} kit={props.kit} onAdd={insert(last.position + 1)} />
       )}
       <Landing placed={placed} />
     </DndContext>
@@ -247,8 +258,8 @@ function Landing({ placed }: { readonly placed: ReadonlyArray<Placed> }) {
 function Insert(props: {
   readonly position: number
   readonly top: number
-  /** After the last Section, where the card may open right below it. */
-  readonly end?: boolean
+  /** After the last Section: with room below it, or with the card there. */
+  readonly end?: "room" | "card"
   readonly near: boolean
   readonly field: Dump.SectionsField
   readonly kit: Dump.Kit
@@ -262,14 +273,14 @@ function Insert(props: {
     button.current?.focus()
   }
   return (
-    <div className="sc-insert" data-end={props.end ? "" : undefined} style={{ top: props.top }}>
+    <div className="sc-insert" data-end={props.end} style={{ top: props.top }}>
       <button
         ref={button}
         className="sc-plus"
         type="button"
         data-near={props.near ? "" : undefined}
-        aria-label={`Abschnitt an Stelle ${props.position} einfügen`}
-        title="Abschnitt einfügen"
+        aria-label={props.end === "room" ? undefined : `Abschnitt an Stelle ${props.position} einfügen`}
+        title={props.end === "room" ? undefined : "Abschnitt einfügen"}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={id}
@@ -278,6 +289,7 @@ function Insert(props: {
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
+        {props.end === "room" && "Abschnitt hinzufügen"}
       </button>
       {open && (
         <>

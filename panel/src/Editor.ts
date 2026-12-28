@@ -159,6 +159,10 @@ export const clickedAtom = Atom.make<Clicked>(null).pipe(Atom.keepAlive)
 
 /** The path of the list item just added, or of the list of lines that is to begin one, until it has come into view and taken the cursor. */
 export const addedAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The count of `savesAtom` that the page beside the form shows, or null while there is no such page. */
+export const renderedAtom = Atom.make<number | null>(null).pipe(Atom.keepAlive)
+/** Where an undo, a redo or a discarded draft last changed the open record, a new value each time. */
+export const broughtBackAtom = Atom.make<{ readonly path: string } | null>(null).pipe(Atom.keepAlive)
 /** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
 export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
 /**
@@ -1950,10 +1954,19 @@ export const make = (options: {
   }
   const openSiteField = (path: string) => openAt(Api.SITE, path)
 
+  /** Says where the open record changed since `before`, for the page to show it. */
+  const tellBroughtBack = (before: Editing | undefined) => {
+    const now = current()
+    if (before === undefined || now?.page !== before.page) return
+    const first = Draft.differences(before.draft, now.draft).find((difference) => difference.page === undefined && !difference.field.startsWith("$"))
+    if (first !== undefined) registry.set(broughtBackAtom, { path: first.field })
+  }
+
   const undo = () => {
     const open = current()
     const batch = open === undefined ? undefined : Draft.lastBatch(open.draft)
     registry.update(openAtom, (now) => updateDraft(now, Draft.undo))
+    tellBroughtBack(open)
     // The step took the entries of files chosen at once, so none of those files adds another.
     const stopped = batch === undefined ? 0 : uploads.giveUp(batch)
     if (stopped > 0) registry.set(noticeAtom, `${stopped === 1 ? "1 Datei, die noch unterwegs war, kommt" : `${stopped} Dateien, die noch unterwegs waren, kommen`} nicht mehr in die Liste.`)
@@ -1961,7 +1974,9 @@ export const make = (options: {
   }
 
   const redo = () => {
-    registry.update(openAtom, (open) => updateDraft(open, Draft.redo))
+    const open = current()
+    registry.update(openAtom, (now) => updateDraft(now, Draft.redo))
+    tellBroughtBack(open)
     schedule()
   }
 
@@ -2035,6 +2050,20 @@ export const make = (options: {
     void flush()
   }
 
+  /** Waits until the page beside the form shows what is saved, for a moment at most. */
+  const rendered = () =>
+    new Promise<void>((done) => {
+      const isDone = () => (registry.get(renderedAtom) ?? Infinity) >= registry.get(savesAtom)
+      if (isDone()) return done()
+      const end = () => {
+        clearTimeout(limit)
+        stop()
+        done()
+      }
+      const limit = setTimeout(end, 2000)
+      const stop = registry.subscribe(renderedAtom, () => isDone() && end())
+    })
+
   /** Discards the draft, or a new Page before it ever went live, and says so with the way back. */
   const discard = async () => {
     const here = look()
@@ -2053,14 +2082,26 @@ export const make = (options: {
         return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")
       }
     }
-    seen.delete(target.page)
+    // A record that stays open is read again on the screen, and its page with it.
+    if (target.created || !here()) seen.delete(target.page)
     dropCopy(ownKey(target.page))
     const notice = target.created ? "Der Entwurf ist verworfen." : "Deine Änderungen sind verworfen. Online ist alles so, wie es war."
-    registry.set(discardedAtom, { page: target.page, id, rev, unsaved, notice })
-    if (target.created) return gone(here(), notice, target.page)
+    const tell = () => registry.set(discardedAtom, { page: target.page, id, rev, unsaved, notice })
+    if (target.created) {
+      tell()
+      return gone(here(), notice, target.page)
+    }
     options.onPublished()
-    if (here()) await open(target.page, notice)
-    else registry.set(noticeAtom, notice)
+    if (here()) {
+      await open(target.page)
+      const again = look()
+      tellBroughtBack(target)
+      // What the message says and what the page shows belong together.
+      await rendered()
+      if (!again()) return tell()
+    }
+    tell()
+    registry.set(noticeAtom, notice)
   }
 
   /** Has the draft back that was discarded last, as it was. */
