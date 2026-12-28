@@ -385,7 +385,7 @@ for (const width of [1440, 390]) {
       await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
       arrive("Eins.jpg")
       await expect(names).toHaveText(["Eins"])
-      await names.first().click()
+      await gallery.locator(".li-t").first().click()
       const line = gallery.getByRole("textbox", { name: "Zeile" }).first()
       await line.fill("Am Hafen")
       await line.blur()

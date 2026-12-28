@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react"
 import { Canvas } from "./Canvas.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { Lists } from "./Lists.ts"
 
 // Adds an entry to a list where the person looks at it, on the page: under the entry or the group they
 // clicked, so that nobody opens somebody else's entry to add their own.
@@ -49,8 +50,8 @@ export function ListAdd(props: { readonly document: Document; readonly frame: { 
   }, [document, frame, around])
   if (found === undefined || place === null) return null
   return (
-    <button className="btn-sm la" type="button" style={place} aria-label={`Eintrag zu „${found.list.label}“ hinzufügen`} onClick={() => controller.addItem(found.path, found.list)}>
-      + Eintrag
+    <button className="btn-sm la" type="button" style={place} aria-label={`${Lists.plus(found.list)} zu „${found.list.label}“`} onClick={() => controller.addItem(found.path, found.list)}>
+      {Lists.plus(found.list)}
     </button>
   )
 }

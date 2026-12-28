@@ -1041,6 +1041,8 @@ p.hint {
 }
 
 .li-t {
+  display: flex;
+  align-items: center;
   min-width: 0;
   padding: 6px 0;
   overflow: hidden;
@@ -1051,8 +1053,116 @@ p.hint {
   white-space: nowrap;
 }
 
-.li-bad {
-  color: var(--c-bad);
+.menu-h {
+  margin: 0;
+  padding: 8px 12px 4px;
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
+}
+
+/* What an entry lacks is said, not shouted: the person may be about to write it. */
+.li-lacks {
+  flex: none;
+  margin-inline-start: 8px;
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
+}
+
+.li-gone {
+  grid-column: 1 / -1;
+  padding: 6px 0 6px 12px;
+  color: var(--c-mute);
+  font-size: calc(13px + var(--up));
+}
+
+/* Between two entries: seen while the pointer is there or the keyboard reaches it. */
+.li-in {
+  position: absolute;
+  z-index: 1;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity var(--fade);
+}
+
+.li-in::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 100%;
+  border-top: 1px solid var(--c-mute);
+}
+
+.li-in > span {
+  grid-area: 1 / 1;
+  z-index: 1;
+  padding: 1px 10px;
+  border-radius: 9px;
+  background: var(--c-surf);
+  box-shadow: inset 0 0 0 1px var(--c-mute);
+  color: var(--c-ink);
+  font-size: calc(12px + var(--up));
+  line-height: 1.35;
+}
+
+.li-in-t {
+  display: none;
+}
+
+.li-in:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .li-in:hover {
+    opacity: 1;
+    transition-delay: 0.12s;
+  }
+}
+
+.lst-items:has(.dragging) .li-in {
+  visibility: hidden;
+}
+
+/* A list of lines: no frame around a line, as in a letter. */
+.lns {
+  gap: 0;
+}
+
+.ln {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  background: var(--c-surf);
+}
+
+.ln.dragging {
+  z-index: 1;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+.ln[data-blank] > :is(.handle, .ln-x) {
+  visibility: hidden;
+}
+
+.ln-x {
+  width: 28px;
+  height: 28px;
+  color: var(--c-mute);
+  font-size: calc(16px + var(--up));
+  opacity: 0;
+}
+
+.ln:is(:hover, :focus-within) > .ln-x {
+  opacity: 1;
+}
+
+.ln-x:hover {
+  color: var(--c-ink);
 }
 
 /* Drawn, not written, so it stays out of the button's name. */
@@ -1073,8 +1183,8 @@ p.hint {
 
 /* A list of pictures: tiles that open to a row of their own. */
 .lst-grid {
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-  gap: 10px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 14px 12px;
 }
 
 .lst-grid > .li:not(.tile) {
@@ -1108,21 +1218,53 @@ p.hint {
   content: none;
 }
 
-.tile .li-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.tile .li-lacks {
+  margin: 0;
+}
+
+.tile > .fe {
+  margin-top: 4px;
+}
+
+.tile .fld {
+  margin-bottom: 0;
+}
+
+/* Below a picture its words are the boxes to write in, so its name is for a screen reader alone. A box says that it
+   must be filled while it is empty, and a text that is too long says so itself. */
+.tile .li-name,
+.tile .count,
+.tile .fld:not(:has(.grow[data-text=""])) .req {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.tile .fld-about:not(:has(.problem, .hint)),
+.tile .fe[data-selected] > .fld::before {
+  display: none;
+}
+
+.img-name > .hint {
+  display: block;
 }
 
 .tile-pic {
   display: grid;
   place-items: center;
   width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
   border-radius: 2px;
   color: var(--c-mute);
   box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+.cap {
+  margin-top: 4px;
+}
+
+.cap .fld-about:not(:has(> *)) {
+  display: none;
 }
 
 /* On the picture's corner, on the surface's own colour, so it reads on any photo. */
@@ -4587,8 +4729,8 @@ a.row-a:hover,
   padding-top: 12px;
   border-top: 1px solid var(--c-line);
 }
-/* A list inside an entry takes the entry's whole width, as a group does. */
-.li-fs > :is(.grp, .fe:has(> .lst)) {
+/* A list, a photo or a choice inside an entry takes the entry's whole width, as a group does. */
+.li-fs > :is(.grp, .fe:has(> :is(.lst, .img, .chks, .col))) {
   grid-column: 1 / -1;
 }
 /* A group whose Fields all hide has nothing to head. */
@@ -4810,5 +4952,33 @@ a.row-a:hover,
 @media (max-width: 899px) {
   .bar:has(.btn-names ~ .btn-names ~ .btn-names) > .bar-page {
     visibility: hidden;
+  }
+}
+
+/* Under a finger nothing hovers: the way to put an entry before another one stands in the one that is open. */
+@media (pointer: coarse) {
+  .li-in {
+    display: none;
+  }
+  .li:not(.tile) > .li-h > .li-t {
+    min-height: 44px;
+  }
+  .li[data-open] > .li-in {
+    position: static;
+    display: grid;
+    width: 100%;
+    height: 44px;
+    opacity: 1;
+  }
+  .li-in::before {
+    content: none;
+  }
+  .li-in-t {
+    display: inline;
+  }
+  .ln-x {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
   }
 }

@@ -169,7 +169,7 @@ for (const width of [1440, 390]) {
       await page.goto(`${site.url}/panel/#/seiten/${TEAM_PAGE.id}`)
       const groups = card(page).getByRole("group", { name: "Gruppen", exact: true })
       await expect(groups.locator(".li-t .li-name")).toHaveText(["Backstube", "Verkauf"])
-      await groups.getByRole("button", { name: "Eintrag zu „Leute“ in „Verkauf“ hinzufügen" }).click()
+      await groups.getByRole("button", { name: "+ Eintrag zu „Leute“ in „Verkauf“" }).click()
       const people = groups.getByRole("group", { name: "Leute", exact: true })
       await expect(people.locator(".li-name")).toHaveText(["Meike", "Eintrag 2"])
       const name = people.getByRole("textbox", { name: "Name (Pflichtfeld)" })
@@ -183,7 +183,7 @@ for (const width of [1440, 390]) {
 
       // On the page: a click on the group, and the next entry goes under it.
       await canvas(page).getByRole("heading", { name: "Backstube" }).click()
-      await page.getByRole("button", { name: "Eintrag zu „Leute“ hinzufügen" }).click()
+      await page.getByRole("button", { name: "+ Eintrag zu „Leute“" }).click()
       await expect(card(page).locator(":focus"), "The cursor is in the new entry.").toHaveValue("")
       await page.keyboard.type("Fiete")
       await expect(status(page)).toContainText("Gespeichert")

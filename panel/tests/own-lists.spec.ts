@@ -105,7 +105,7 @@ for (const width of [1440, 390]) {
       await expect(item(1).getByLabel("Tage")).toHaveValue("Sundays")
       await expect(days(page)).toHaveText(["Sundays", "Weekdays"])
       await item(2).getByRole("button", { name: "Eintrag 2 entfernen" }).click()
-      await list.getByRole("button", { name: "Eintrag hinzufügen" }).click()
+      await list.getByRole("button", { name: "Zu „Zeiten (Englisch)“ hinzufügen" }).click()
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("button", { name: /Tage.* fehlt noch/ })).toBeVisible()
       await item(2).getByLabel("Tage").fill("Holidays")

@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useEffect, useId, useMemo, useState } from "react"
 import { Dump } from "./Dump.ts"
-import type { Editor } from "./Editor.ts"
+import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
@@ -32,6 +32,8 @@ export function AddFiles(props: { readonly list: Dump.ListField; readonly field:
       return { ...item, fields: { ...item.fields, [field.name]: file } }
     })
     controller.changeItems(path, (now) => [...now, ...empty])
+    const [first] = empty
+    if (first !== undefined) registry.set(Editor.addedAtom, FieldPath.item(path, first.id))
     setPicked(new Set())
     setPicking(false)
   }

@@ -54,6 +54,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
     })
   }
   const shown = chosen === undefined ? null : nameOf(chosen)
+  const isMissed = useAtomValue(Editor.isMissedAtom(path))
   const alt = useAtomValue(Editor.altAtom(chosen?.id ?? ""))
   const isPhoto = chosen !== undefined && Kind.of(chosen.type) === "image"
   // The server refuses a photo without a description here, and the box for it says so.
@@ -77,6 +78,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
               : onlyImages
                 ? "Kein Foto"
                 : "Keine Datei")}
+          {isMissed && <small className="hint"> Fast alle anderen haben hier {onlyImages ? "ein Foto" : "eine Datei"}.</small>}
           {chosen !== undefined && !onlyImages && <small className="hint"> {Kind.measures(chosen.record.file)}</small>}
         </span>
       </div>

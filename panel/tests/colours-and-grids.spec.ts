@@ -376,7 +376,7 @@ for (const width of [1440, 390]) {
       const box = await gallery.boundingBox()
       const add = await gallery.locator(".img-up", { hasText: "Fotos hinzufügen" }).boundingBox()
       expect((add?.y ?? Infinity) - (box?.y ?? 0)).toBeLessThan(60)
-      expect(box?.height ?? Infinity).toBeLessThan(3500)
+      expect(box?.height ?? Infinity).toBeLessThan(5000)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       await gallery.scrollIntoViewIfNeeded()
       await tiles.first().scrollIntoViewIfNeeded()
@@ -405,7 +405,7 @@ for (const width of [1440, 390]) {
       await expect(names.first()).toHaveText("Bild 3")
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
 
-      await names.nth(1).click()
+      await tiles.nth(1).locator("img").click()
       const entry = tiles.nth(1)
       await expect(entry.getByLabel("Titel (Pflichtfeld)")).toHaveValue("Bild 2")
       await shot(page, "raster-offen", width)
@@ -413,7 +413,7 @@ for (const width of [1440, 390]) {
       const toggle = entry.locator("[aria-expanded]").first()
       await toggle.focus()
       await page.keyboard.press("Enter")
-      await expect(entry).toContainText("(unvollständig)")
+      await expect(entry.getByLabel("Titel (Pflichtfeld)"), "A closed picture has its title below it.").toHaveValue("")
       await expect(toggle, "The focus stays on the entry that closes.").toBeFocused()
       await page.getByRole("button", { name: "„Galerie, Eintrag 2: Titel“ fehlt noch" }).press("Enter")
       await expect(entry.getByLabel("Titel (Pflichtfeld)")).toBeFocused()
@@ -424,7 +424,7 @@ for (const width of [1440, 390]) {
       expect(galerie.slice(0, 4).map((item) => item.fields.titel)).toEqual(["Bild 3", "Neu", "Bild 1", "Bild 4"])
     })
 
-    test("pictures added at once stay closed and say what they lack", async ({ page, site }) => {
+    test("pictures added at once stay closed, and the cursor is in what the first one lacks", async ({ page, site }) => {
       await release(site, [onKurs(GALLERY)])
       await logIn(page, site)
       await open(page, "Brotbackkurs")
@@ -432,11 +432,17 @@ for (const width of [1440, 390]) {
       await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
 
       await expect(gallery.locator(".li-name")).toHaveText(["Eins", "Zwei"])
-      await expect(gallery.locator(".li-t")).toHaveText([/Eins.*unvollständig/, /Zwei.*unvollständig/])
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
+      await expect(gallery.getByRole("alert"), "Nobody has had the chance to write a title yet.").toHaveCount(0)
+      const titles = gallery.getByLabel("Titel (Pflichtfeld)")
+      await expect(titles.first()).toBeFocused()
+      await expect(titles.first()).toBeInViewport()
+      await page.keyboard.type("Der erste Laib")
+      await titles.last().fill("Der zweite Laib")
+      await saved(page)
     })
 
-    test("a long list of any kind also takes a new entry at its top", async ({ page, site }) => {
+    test("an entry goes between two others where the pointer is, or before the one that is open", async ({ page, site }) => {
       await content(site, "termine/brotbackkurs", (fields) =>
         Object.assign(fields, { ablauf: Array.from({ length: 12 }, (_, i) => ({ id: `it_01JFQAAB${String(i).padStart(18, "0")}`, fields: { zeit: "10:00", schritt: `Schritt ${i + 1}` } })) }),
       )
@@ -444,10 +450,27 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const ablauf = formular(page).getByRole("group", { name: "Ablauf" })
 
-      await ablauf.getByRole("button", { name: "Oben hinzufügen" }).press("Enter")
-      await expect(ablauf.locator(".lst-items > .li")).toHaveCount(13)
-      await expect(ablauf.locator(".lst-items > .li").first().getByLabel("Uhrzeit (Pflichtfeld)")).toBeFocused()
-      await expect(ablauf.locator(".lst-items > .li").nth(1).getByLabel("Schritt (Pflichtfeld)")).toHaveValue("Schritt 1")
+      const steps = ablauf.locator(".lst-items > .li")
+      await expect(ablauf.getByRole("button", { name: /hinzufügen/ }), "There is one button to add.").toHaveCount(1)
+
+      const between = ablauf.getByRole("button", { name: "+ Eintrag vor Eintrag 2", exact: true })
+      await expect(between).toHaveCSS("opacity", "0")
+      await between.hover()
+      await expect(between).toHaveCSS("opacity", "1")
+      await between.click()
+      await expect(steps).toHaveCount(13)
+      await expect(steps.nth(1).getByLabel("Uhrzeit (Pflichtfeld)")).toBeFocused()
+      await expect(steps.nth(2).getByLabel("Schritt (Pflichtfeld)")).toHaveValue("Schritt 2")
+
+      await steps.first().getByLabel("Uhrzeit (Pflichtfeld)").focus()
+      await page.keyboard.press("Shift+Tab")
+      await page.keyboard.press("Shift+Tab")
+      await page.keyboard.press("Shift+Tab")
+      await expect(ablauf.getByRole("button", { name: "+ Eintrag vor Eintrag 1", exact: true })).toBeFocused()
+      await page.keyboard.press("Enter")
+      await expect(steps).toHaveCount(14)
+      await expect(steps.first().getByLabel("Uhrzeit (Pflichtfeld)")).toBeFocused()
+      await expect(steps.nth(1).getByLabel("Schritt (Pflichtfeld)")).toHaveValue("Schritt 1")
     })
 
     test("a Proposal shows a colour as a colour and several options by their names", async ({ page, site }) => {

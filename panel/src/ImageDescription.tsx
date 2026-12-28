@@ -31,14 +31,59 @@ export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly req
   )
 }
 
+/** The description below a photo in a grid, which says itself that it is missing. */
+export function Caption({ file, controller }: { readonly file: Api.MediaFile; readonly controller: Editor.Controller }) {
+  const id = useId()
+  const [value, setValue] = useAtom(Editor.altAtom(file.id))
+  const refused = useAtomValue(Editor.problemAtom(AltText.key(file.id)))
+  const text = Predicate.isString(value) ? value : ""
+  const others = useOthers(file)
+  return (
+    <div className="cap">
+      <label className="fld-l" htmlFor={id}>
+        {text === "" ? "Beschreibung fehlt" : "Beschreibung"}
+      </label>
+      <span className="grow" data-text={text}>
+        <textarea
+          id={id}
+          className={refused === undefined ? "in" : "in bad"}
+          rows={1}
+          aria-invalid={refused !== undefined}
+          aria-describedby={`${id}-about`}
+          value={text}
+          onChange={(event) => {
+            const next = event.currentTarget.value.replace(/[\r\n]+/g, " ")
+            setValue(next === "" ? null : next)
+            controller.schedule()
+          }}
+          onBlur={controller.settle}
+        />
+      </span>
+      <div className="fld-about alt-about" id={`${id}-about`}>
+        {refused !== undefined && (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> {refused}
+          </span>
+        )}
+        {others.length > 0 && <span className="hint">Gilt auch auf: {others.join(", ")}.</span>}
+      </div>
+    </div>
+  )
+}
+
+/** The other Pages a photo stands on, which show the same description. */
+const useOthers = (file: Api.MediaFile) => {
+  const record = useAtomValue(Editor.recordAtom)
+  return (file.uses ?? []).filter((use) => use.page !== record).map((use) => `„${use.title ?? use.path}“`)
+}
+
 function Description(props: { readonly file: Api.MediaFile; readonly required: boolean; readonly controller: Editor.Controller }) {
   const { file, controller } = props
   const id = useId()
   const [value, setValue] = useAtom(Editor.altAtom(file.id))
   const refused = useAtomValue(Editor.problemAtom(AltText.key(file.id)))
-  const record = useAtomValue(Editor.recordAtom)
   const text = Predicate.isString(value) ? value : ""
-  const others = (file.uses ?? []).filter((use) => use.page !== record).map((use) => `„${use.title ?? use.path}“`)
+  const others = useOthers(file)
   const problem = props.required && text === "" ? "Bitte beschreib das Foto kurz. Erst dann lässt es sich speichern und veröffentlichen." : refused
   return (
     <div className="fld alt">

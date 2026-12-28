@@ -12,7 +12,9 @@ import { FieldPath } from "./FieldPath.ts"
 import { Files } from "./Files.ts"
 import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Lists } from "./Lists.ts"
 import { Lost } from "./Lost.ts"
+import type { Names } from "./Names.ts"
 import { Online } from "./Online.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -143,6 +145,9 @@ export const fieldAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 export const languageAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** The path of the Field to put the cursor in once it shows, such as one picked from the list of what to translate. */
 export const focusAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+
+/** The path of the list item just added, or of the list of lines that is to begin one, until it has come into view and taken the cursor. */
+export const addedAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
 export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
 /**
@@ -473,8 +478,30 @@ export const itemIncompleteAtom = Atom.family((path: string) =>
   }),
 )
 
-/** Whether the selected Field, or the one about to take the cursor, lies inside a list item. */
-export const itemSelectedAtom = Atom.family((path: string) => Atom.make((get) => [get(selectedFieldAtom), get(focusAtom)].some((at) => at?.startsWith(`${path}/`) === true)))
+/** The path inside a list item of the entry just added, the Field about to take the cursor or the selected one, else null. */
+export const pointedInAtom = Atom.family((path: string) => Atom.make((get) => [get(addedAtom), get(focusAtom), get(selectedFieldAtom)].find((at) => at?.startsWith(`${path}/`) === true) ?? null))
+
+/** The lists an entry of the one at `path` may move to, that one included. A list in another language keeps to itself. */
+export const placesFor = (open: Editing, path: string, titleOf: Names.TitleOf): ReadonlyArray<Lists.Place> => {
+  if (FieldPath.translation(path) !== undefined) return []
+  const at = path.split("/").slice(0, sectionOf(open, path) === null ? 1 : 3).join("/")
+  const outer = fieldOf(open, at)
+  return outer?.type === "list" ? Lists.places(outer, valueAt(open, at), at, path, titleOf) : []
+}
+
+/** The undo step a "Rückgängig" beside what just happened would take back, by identity. */
+export const lastStepAtom = Atom.make((get) => editing(get(openAtom))?.draft.steps.at(-1) ?? null)
+
+/** Whether an entry lacks at `path` what nearly all others of its list have, such as a photo. */
+export const isMissedAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    const [name, id, ...list] = path.split("/").toReversed()
+    if (open === undefined || name === undefined || id?.startsWith("it_") !== true || valueAt(open, path) !== null) return false
+    const others = FieldPath.items(valueAt(open, list.toReversed().join("/"))).filter((item) => item.id !== id)
+    return others.length >= 3 && others.filter((item) => (item.fields[name] ?? null) !== null).length >= others.length * 0.8
+  }),
+)
 
 /** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
 export const translationStateAtom = Atom.family((path: string) =>
@@ -1685,12 +1712,36 @@ export const make = (options: {
     schedule()
   }
 
-  /** Adds an empty entry at the end of the list at `path` and puts the cursor in it. */
-  const addItem = (path: string, list: Dump.ListField) => {
+  /** Adds an empty entry to the list at `path`, before the item `before` or at the end. Its card takes the cursor. A list of lines begins one, which is an entry once something stands in it. */
+  const addItem = (path: string, list: Dump.ListField, before?: string) => {
+    if (Lists.lineOf(list) !== undefined) return registry.set(addedAtom, path)
     const item = FieldPath.newItem(list)
-    changeItems(path, (now) => [...now, item])
-    const first = list.fields[0]
-    if (first !== undefined) goTo(FieldPath.join(path, item.id, first.name))
+    changeItems(path, (now) => {
+      const at = now.findIndex(({ id }) => id === before)
+      return at === -1 ? [...now, item] : now.toSpliced(at, 0, item)
+    })
+    registry.set(addedAtom, FieldPath.item(path, item.id))
+  }
+
+  /** Moves an entry to the end of another list of the same Field, such as a person to another group, with its Translations, as one undo step. */
+  const moveItem = (from: string, id: string, to: string) => {
+    registry.update(openAtom, (open) =>
+      updateDraft(open, (draft) => {
+        const settled = Draft.settle(draft)
+        const item = FieldPath.items(valueIn(settled, from)).find((candidate) => candidate.id === id)
+        if (item === undefined) return settled
+        const field = FieldPath.field(from)
+        const without = FieldPath.write(settled.values[field], from, FieldPath.changeItems(valueIn(settled, from), (now) => now.filter((other) => other.id !== id)))
+        const value = FieldPath.write(without, to, FieldPath.changeItems(valueIn(settled, to), (now) => [...now, item]))
+        const translated = Object.keys(settled.values).flatMap((key) => {
+          const at = FieldPath.translation(key)
+          return at?.field.startsWith(`${from}/${id}/`) === true ? [{ key, now: Draft.key(`${to}${at.field.slice(from.length)}`, at.lang) }] : []
+        })
+        const all = Draft.withKeys(settled, Object.fromEntries(translated.map(({ now }) => [now, null])))
+        return Draft.editAll(all, { [field]: value, ...Object.fromEntries(translated.flatMap(({ key, now }) => [[key, null], [now, settled.values[key]]])) })
+      }),
+    )
+    void flush()
   }
 
   /** Adds, moves or removes a list's items, as one undo step. */
@@ -1989,6 +2040,8 @@ export const make = (options: {
         }
         const empty = FieldPath.newItem(list)
         const item = { ...empty, fields: { ...empty.fields, [name]: file.id } }
+        // The first of them comes into view; the rest follow it.
+        if (made.every((id) => id === undefined)) registry.set(addedAtom, FieldPath.item(path, item.id))
         made[index] = item.id
         registry.update(openAtom, (open) =>
           updateDraft(open, (now) => {
@@ -2055,6 +2108,7 @@ export const make = (options: {
     dropGone,
     changeItems,
     addItem,
+    moveItem,
     changeSections,
     startList,
     dropList,

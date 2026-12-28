@@ -85,7 +85,9 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 | A long form in parts | `->group('Kopfbereich')` on each Field of a part, one after the other. They stand under that heading |
 | A Field about the Page rather than on it | `->setting()` on a Field of a Template, such as a text for search engines. It stands under "Einstellungen", beside the address |
 | One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout. Such a Section then paints no background of its own, so `body[data-tone="dunkel"] { background: var(--himmel) }` in `site/theme.css` shows behind it |
-| Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid |
+| A list of anything | `Items::make('personen', 'Personen')->entry('Person')->fields(…)`. `entry()` is the word for one of them, and the button says "Person hinzufügen" |
+| A list of sentences or words | `Items::make('punkte', 'Punkte')->fields(Text::make('satz', 'Satz')->required())`: one `Text` of one line and nothing else. It is typed like a list, Enter for the next one. Don't use a multiline `Text` with one per line |
+| Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid, with each required `Text` or else the description below its picture |
 | A list with other entries or another order per language | `Items::make('logos', 'Logos')->perLanguage()->fields(…)`. English shows the German list until someone gives it its own in the panel. The template prints it like any list |
 | A table | `Items` with a Field for each column, printed as a `<table>`. There is no table Field |
 
