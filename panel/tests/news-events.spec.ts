@@ -58,6 +58,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
 
       const formular = await create(page, "Neuer Termin", "Plätzchen backen für Kinder")
+      await expect(formular.getByRole("button", { name: "Termin löschen" }), "What isn't online yet is dropped in the bar.").toHaveCount(0)
       await formular.getByLabel("Beginn (Pflichtfeld)").fill(`${first.value}T15:00`)
       await formular.getByRole("checkbox", { name: "Dauert mehrere Tage" }).check()
       await formular.getByLabel("Letzter Tag").fill(last.value)

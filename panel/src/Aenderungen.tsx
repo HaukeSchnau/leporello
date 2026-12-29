@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Days } from "./Days.ts"
+import { AtWork } from "./Kollegen.tsx"
 import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -67,6 +68,7 @@ export function Aenderungen(props: { readonly me: string; readonly pages: Readon
       <header className="screen-h">
         <h1>Alle Änderungen</h1>
       </header>
+      <AtWork />
       <div className="narrows">
         <select className="in" aria-label="Von wem" value={who} onChange={(event) => setWho(event.currentTarget.value)}>
           <option value="">Von allen</option>

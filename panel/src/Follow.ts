@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react"
-import { useEffect, useRef } from "react"
+import { useEffect, useLayoutEffect, useRef } from "react"
 import { covered } from "./Bar.tsx"
 import { Editor } from "./Editor.ts"
 import type { Origin } from "./Origin.ts"
@@ -82,8 +82,8 @@ export const useFollow = (options: {
   const awaited = useRef<string | null>(null)
   // Another list of Pages or another width brings no other Field.
   const followed = useRef<string | null>(null)
-  useEffect(() => {
-    if (origins === null || followed.current === field) return
+  useLayoutEffect(() => {
+    if (origins === null || !fitted || followed.current === field) return
     followed.current = field
     const isChosen = chosen.current === field
     chosen.current = null
@@ -92,7 +92,7 @@ export const useFollow = (options: {
     const { elements, isIt } = nearestShown(origins, field, valueOf)
     if (!isIt) awaited.current = field
     afterPress(() => frame.current !== null && show(frame.current, elements))
-  }, [origins, field, beside, frame, chosen, valueOf, afterPress])
+  }, [origins, fitted, field, beside, frame, chosen, valueOf, afterPress])
   useEffect(() => {
     if (origins === null || awaited.current === null) return
     const { elements, isIt } = nearestShown(origins, awaited.current, valueOf)
@@ -103,18 +103,13 @@ export const useFollow = (options: {
   }, [origins, render, frame, valueOf, afterPress])
 
   const opened = useRef(false)
-  useEffect(() => {
+  // Before the page shows, so that nobody sees it jump.
+  useLayoutEffect(() => {
     if (origins === null || !fitted || opened.current || opening.length === 0) return
     opened.current = true
     if (field !== null || !beside || frame.current === null) return
-    const place = () => opening.map((name) => origins.shown(name).filter(isThere)).find((elements) => elements.length > 0)
-    show(frame.current, place() ?? [])
-    // Photos above it may still come, and move it.
-    const [page, at] = [frame.current.contentWindow, window.scrollY]
-    if (page === null || page.document.readyState === "complete") return
-    const again = () => requestAnimationFrame(() => window.scrollY === at && frame.current !== null && show(frame.current, place() ?? []))
-    page.addEventListener("load", again)
-    return () => page.removeEventListener("load", again)
+    const place = opening.map((name) => origins.shown(name).filter(isThere)).find((elements) => elements.length > 0)
+    show(frame.current, place ?? [])
   }, [origins, fitted, opening, field, beside, frame])
 
   const before = useRef({ field, typed })

@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { arrayMove } from "@dnd-kit/sortable"
-import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react"
+import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react"
 import { AddFiles } from "./AddFiles.tsx"
 import { AltText } from "./AltText.ts"
 import { Dump } from "./Dump.ts"
@@ -15,6 +15,7 @@ import { Menu, MenuItem } from "./Menu.tsx"
 import { Names } from "./Names.ts"
 import { Panel } from "./Panel.ts"
 import { Handle, Sortable, useEntry } from "./Sortable.tsx"
+import { Sight } from "./Sight.ts"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
 
@@ -85,7 +86,7 @@ export function ListInput({ field, path, controller }: { readonly field: Dump.Li
           {isGrid && add}
           {isGrid && items.length > 0 && isDescribed(field) && <p className="hint">Beschreibung: {WHY}</p>}
           <Sortable ids={items.map((item) => item.id)} isGrid={isGrid} nth={(position) => Lists.nth(field, position)} onMove={sort}>
-            <ol className={isGrid ? "lst-items lst-grid" : "lst-items"}>
+            <ol className={isGrid ? "lst-items lst-grid" : "lst-items"} onKeyDown={isGrid ? toNextWords : undefined}>
               {items.map((item, index) => [
                 gone?.at === index && gone.line,
                 <ItemCard key={item.id} list={field} form={form} path={path} item={item} position={index + 1} controller={controller} titleOf={titleOf} onRemove={() => remove(item)} onMove={(to) => move(item, to)} />,
@@ -145,6 +146,15 @@ const TEXT = "input:not([type=file], [type=checkbox], [type=radio]), textarea, [
 
 const isEmpty = (box: HTMLElement) => (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement || box instanceof HTMLSelectElement ? box.value === "" : box.textContent === "")
 
+/** Enter goes on to the words of the next picture, and Shift+Enter back to those before: none of them has a second line. */
+const toNextWords = (event: KeyboardEvent<HTMLElement>) => {
+  const { target } = event
+  if (event.key !== "Enter" || event.nativeEvent.isComposing || !(target instanceof HTMLTextAreaElement) || target.closest(".tile") === null || target.getAttribute("aria-multiline") === "true") return
+  event.preventDefault()
+  const boxes = [...event.currentTarget.querySelectorAll<HTMLElement>(".tile textarea")]
+  boxes[boxes.indexOf(target) + (event.shiftKey ? -1 : 1)]?.focus({ preventScroll: true })
+}
+
 /** Whether the person is still where they added the entry, and not writing or pressing something else by now. */
 const isWaiting = (entry: HTMLElement) => {
   const at = document.activeElement
@@ -163,8 +173,7 @@ const useArrival = (at: string, isReady: boolean) => {
     if (!isWaiting(box)) return
     const boxes = [...box.querySelectorAll<HTMLElement>(`${TEXT}, select`)]
     const first = boxes.find(isEmpty) ?? boxes[0]
-    box.scrollIntoView({ block: "nearest" })
-    first?.scrollIntoView({ block: "nearest" })
+    Sight.bring(box, Sight.ROOM)
     first?.focus({ preventScroll: true })
   }, [isNew, isReady, registry, at])
   return { entry, isNew }
@@ -207,6 +216,13 @@ function ItemCard(props: {
   if (wanted !== seen) {
     setSeen(wanted)
     if (wanted) setOpened(true)
+  }
+  // One that is added anywhere has the column to itself, but for the group it lies in.
+  const added = useAtomValue(Editor.addedAtom)
+  const [last, setLast] = useState(added)
+  if (added !== last) {
+    setLast(added)
+    if (added !== null && /\/it_[^/]+$/.test(added) && added !== at && !added.startsWith(`${at}/`)) setOpened(false)
   }
   const open = opened || props.form === "open"
   const isTile = isTiled && !open

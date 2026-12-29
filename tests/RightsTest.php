@@ -34,6 +34,7 @@ final class RightsTest extends TestCase
         'GET search' => 'listsOnlyTheirs',
         'GET trash' => 'listsOnlyTheirs',
         'GET scheduled' => 'listsOnlyTheirs',
+        'GET writing' => 'namesNobodyElsewhere',
         'GET media' => 'listsOnlyTheirs',
         'GET proposals' => 'listsNoProposalOfOthers',
         'GET warnings' => 'warnsOfNothing',
@@ -166,6 +167,18 @@ final class RightsTest extends TestCase
         self::assertStringNotContainsStringIgnoringCase('Geheim', in_array($route, ['pages', 'media'], true) ? str_replace($public, '', $theirs) : $theirs);
         $all = $this->being('editor', fn (): string => $this->api($method, $route === 'search' ? "{$ask}Geheim" : $ask)['body']);
         self::assertStringContainsStringIgnoringCase('Geheim', $all, 'An editor has all of it.');
+    }
+
+    private function namesNobodyElsewhere(string $method, string $route): void
+    {
+        $writing = fn (): array => array_column(self::rows(self::body($this->api($method, $route))['writing']), 'record');
+        $this->being('editor', fn (): string => $this->draftOn(self::KURS, ['title' => 'Geheimer Kurs']));
+
+        self::assertSame([], $this->being('areas', $writing));
+        self::assertSame([self::KURS], $this->being('admin', $writing));
+        self::assertSame([], $this->being('editor', $writing), 'Everyone knows that of themselves.');
+        $this->being('editor', fn (): string => $this->draftOn(self::OFEN, ['title' => 'Der neue Ofen']));
+        self::assertSame([self::OFEN], $this->being('areas', $writing));
     }
 
     private function listsNoProposalOfOthers(string $method, string $route): void

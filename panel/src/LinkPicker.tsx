@@ -1,9 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { Api } from "./Api.ts"
+import type { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Link } from "./Link.ts"
+import { NewVersion, WHAT_IT_DOES } from "./NewVersion.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { SectionLinks } from "./SectionLinks.ts"
@@ -75,6 +77,8 @@ export function LinkPicker(props: {
   readonly onMarked?: (href: string | undefined) => void
   /** In a window that asks for nothing else: the search is open with the cursor in it, and the window's own button closes it. */
   readonly autoFocus?: boolean
+  /** Exchanges the document the link leads to. The window for a link in a text gives none, since it would go with what is chosen there. */
+  readonly controller?: Editor.Controller
 }) {
   const { value } = props
   const id = useId()
@@ -129,8 +133,11 @@ export function LinkPicker(props: {
           ? "Die Datei, zu der dieser Link führte, gibt es nicht mehr. Wähl eine andere."
           : undefined
   const problem = gone ?? (kind !== null && kind !== "page" && kind !== "file" && value !== null && !Link.isHref(value) ? Link.NOT_A_TARGET[kind] : props.problem)
-  const hint = kind === "page" && page !== undefined && Object.keys(page.urls).length === 0 ? "Diese Seite ist noch nicht online. Der Link führt erst dorthin, wenn du sie veröffentlichst." : props.help
-  const shown = value === null ? null : page !== undefined ? Targets.pageOption(page, templates) : file !== undefined ? Targets.fileOption(file) : { id: value, title: gone === undefined ? Link.textOf(value) : "Nicht mehr da", detail: undefined }
+  const document = props.controller !== undefined && file !== undefined && file.readOnly !== true && Kind.of(file.type) !== "image" ? file : undefined
+  // Until the library is read, what a document brings with it has its room already.
+  const isComing = kind === "file" && files === null
+  const hint = kind === "page" && page !== undefined && Object.keys(page.urls).length === 0 ? "Diese Seite ist noch nicht online. Der Link führt erst dorthin, wenn du sie veröffentlichst." : document === undefined && !(isComing && props.controller !== undefined) ? props.help : [props.help, WHAT_IT_DOES].filter(Boolean).join(" ")
+  const shown = value === null ? null : page !== undefined ? Targets.pageOption(page, templates) : file !== undefined ? Targets.fileOption(file) : isComing ? { id: value, title: "\u00a0", detail: "\u00a0" } : { id: value, title: gone === undefined ? Link.textOf(value) : "Nicht mehr da", detail: undefined }
 
   return (
     <div className="lk">
@@ -174,6 +181,8 @@ export function LinkPicker(props: {
               Entfernen
             </button>
           )}
+          {document !== undefined && props.controller !== undefined && <NewVersion file={document.id} type={document.type} name={Link.fileName(document)} controller={props.controller} />}
+          {isComing && props.controller !== undefined && <span className="btn-sm dk-new lk-room" aria-hidden="true">Neue Fassung</span>}
         </div>
       )}
       {!searching && page !== undefined && page.id !== open?.page && (sections.length > 0 || sectionGone) && (

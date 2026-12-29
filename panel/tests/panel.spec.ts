@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, leave, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, leave, logOut, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -195,6 +195,18 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     else expect(running).toBeGreaterThan(0)
   })
 }
+
+test("the tab says what the Site is called before anyone logs in, and leaves no Page's title behind", async ({ page, site }) => {
+  await page.goto(`${site.url}/panel/`)
+  await expect(page.getByLabel("E-Mail-Adresse")).toBeVisible()
+  expect(await page.title()).toBe("Backstube Möwe")
+
+  await openKurs(page, site)
+  await expect(page).toHaveTitle("Brotbackkurs · Backstube Möwe")
+  await logOut(page)
+  await expect(page.getByLabel("E-Mail-Adresse")).toBeVisible()
+  await expect(page).toHaveTitle("Backstube Möwe")
+})
 
 test("the Site serves the prebuilt panel as static files", async ({ page, site }) => {
   const index = await page.request.get(`${site.url}/panel/`)

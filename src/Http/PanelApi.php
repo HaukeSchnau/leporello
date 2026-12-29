@@ -343,6 +343,7 @@ final readonly class PanelApi
             'GET pages/{record}/revert' => (new HistoryApi($site))->undo($request, $page, self::author($account)),
             'POST pages/{record}/revert' => $api->revert($request, $account, $page),
             'POST pages/{record}/revert/cancel' => $api->cancelRevert($request, $account),
+            'GET writing' => self::json(200, ['writing' => (new DraftsApi($site))->writing($account)]),
             'GET drafts/{set}', 'GET drafts/{set}/preview', 'GET drafts/{set}/online' => (new DraftsApi($site))->read($request, $account, array_slice($parts, 1)),
             // The colleague's own files go online for it, so that is done in their name.
             'POST drafts/{set}/take' => (new DraftsApi($site))->take($account, $set, $this->bring(...)),
@@ -1041,6 +1042,7 @@ final readonly class PanelApi
      * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
      * editor's draft of it if there is one, and one of an Area what its list shows. The editor's drafts that
      * were discarded or taken over lately come along, so the panel tells them, and so do everyone's drafts (DraftsApi).
+     * `team` tells whether anyone else can log in, so whether there is somebody to say something about.
      * `today` is the day on the Site's clock, which tells what is still to come. A Page the person may not change is there
      * when visitors see it, since a link can lead to it, and says `readOnly`.
      *
@@ -1061,8 +1063,9 @@ final readonly class PanelApi
             $date = $listedBy === null ? [] : ['date' => $page->field($listedBy)];
 
             $inMenu = $schema->template($page->template)?->isInMenu($page);
+            $hasCard = $schema->template($page->template)?->hasCard($page);
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + ($inMenu === null ? [] : ['inMenu' => $inMenu]) + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + ($inMenu === null ? [] : ['inMenu' => $inMenu]) + ($hasCard === null ? [] : ['hasCard' => $hasCard]) + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
@@ -1115,7 +1118,9 @@ final readonly class PanelApi
             'site' => $siteFields,
             'discarded' => $discarded,
             'drafts' => (new DraftsApi($this->site))->all($account),
+            'team' => count(array_filter(Accounts::of($this->site)->list(), static fn (AccountEntry $entry): bool => $entry->status === 'active')) > 1,
             'today' => $this->site->now()->format('Y-m-d'),
+            'documents' => $this->hasDocuments(),
         ]);
     }
 
@@ -1273,6 +1278,19 @@ final readonly class PanelApi
         return self::json(201, ['id' => $set->record(), 'changeSet' => $this->changeSet($sets, (string) $set->record(), $set)]);
     }
 
+    /** Whether the library holds a PDF, so that the start page has all its tasks at once and not after the whole library. */
+    private function hasDocuments(): bool
+    {
+        $library = Library::of($this->site);
+        foreach ($library->ids() as $id) {
+            if ($library->get($id)?->file()['type'] === 'application/pdf') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * The library's files, newest first, for an image Field to pick from and for the library to list: each with the
      * Pages that use it, since when its version is online (null when nothing says), and the editor's draft of it if there is one. `maxBytes` says how large an
@@ -1330,7 +1348,9 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $sets->discardOld();
         $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
-        $requireAlt = array_filter(
+        // Only a photo has a description and shapes, and both ask the whole Site.
+        $isImage = Upload::kind($file->file()['type']) === 'image';
+        $requireAlt = $isImage && array_filter(
             Publish::of($this->site, $this->site->schema())->problemsOf([new FieldChange($id, 'alt', null, $file->field('alt'), null)]),
             static fn (array $problem): bool => $problem['code'] === 'altRequired',
         ) !== [];
@@ -1349,7 +1369,7 @@ final readonly class PanelApi
             'fields' => $fields,
             'uses' => $this->usedWith($id),
             'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
-            'shapes' => $this->shapes($id),
+            'shapes' => $isImage ? $this->shapes($id) : [],
             'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
             'changeSet' => $this->changeSet($sets, $id, $set),
             'revert' => $revert === null ? null : $this->revertView($sets, $id, $revert),

@@ -204,7 +204,7 @@ final class ReleaseTagTest extends TestCase
 
         $page = $this->get('/panel/');
         self::assertSame(200, $page['status'], $page['body'] . $this->serverLog());
-        self::assertSame(file_get_contents("$this->panel/index.html"), $page['body']);
+        self::assertSame(str_replace('<title>Leporello</title>', '<title>Backstube Möwe</title>', (string) file_get_contents("$this->panel/index.html")), $page['body']);
         self::assertSame(2, preg_match_all('~"/panel/(assets/[^"]+)"~', $page['body'], $assets));
         foreach ($assets[1] as $asset) {
             $response = $this->get("/panel/$asset");

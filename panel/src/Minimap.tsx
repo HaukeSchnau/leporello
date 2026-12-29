@@ -5,7 +5,7 @@ import { covered } from "./Bar.tsx"
 import { Canvas } from "./Canvas.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
-import { afterPress } from "./Scroll.ts"
+import { afterPress, showModal } from "./Scroll.ts"
 import { Sections } from "./Sections.ts"
 
 // The outline rail on a narrow screen: one block per Section, as tall as the Section is on the page at
@@ -151,7 +151,7 @@ function Blocks(props: {
 /** The whole outline over the page. Choosing a Section, the Page or a new Section's type puts it away. */
 function Outline(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly onPage: () => void; readonly onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => dialog.current?.showModal(), [])
+  useEffect(() => showModal(dialog.current), [])
   return (
     <dialog
       ref={dialog}

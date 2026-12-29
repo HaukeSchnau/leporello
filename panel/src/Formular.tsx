@@ -11,13 +11,15 @@ import { useNarrow } from "./Dock.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { FixedParts } from "./FixedParts.tsx"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
+import { WritesHere } from "./Kollegen.tsx"
 import { Link } from "./Link.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { ListInput } from "./List.tsx"
 import { MediaInput } from "./MediaInput.tsx"
 import { PagesInput } from "./PagesInput.tsx"
-import { Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
+import { DeletePage, Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { afterPress } from "./Scroll.ts"
@@ -52,6 +54,7 @@ export function Formular(props: {
         ) : (
           !editing.created && <Address page={summary} path={editing.path} live={editing.live} />
         )}
+        <WritesHere />
       </header>
       {pageChange === "delete" ? <Deleting controller={controller} /> : <PageFields {...props} template={props.dump.templates[summary?.template ?? ""]} />}
     </section>
@@ -89,7 +92,13 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
   const narrow = useNarrow()
   const id = useId()
   const buttons = useRef<HTMLDivElement>(null)
-  const page = section === null ? <FieldList fields={own} at={(name) => name} controller={controller} /> : <SectionFields editing={editing} controller={controller} path={section} />
+  const page = (
+    <>
+      {section === null ? <FieldList fields={own} at={(name) => name} controller={controller} /> : <SectionFields editing={editing} controller={controller} path={section} />}
+      <Undescribed controller={controller} />
+      <FixedParts editing={editing} dump={props.dump} pages={props.pages} />
+    </>
+  )
   if (!isTabbed) return page
   const tabs = [
     { name: "page", label: template?.label ?? "Seite" },
@@ -122,7 +131,14 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
         {tab === "page" ? (
-          page
+          <>
+            {page}
+            {template?.area !== undefined && !editing.created && section === null && (
+              <div className="page-del page-end">
+                <DeletePage editing={editing} controller={controller} pages={props.pages} template={template} />
+              </div>
+            )}
+          </>
         ) : (
           <PageSettings editing={editing} controller={controller} pages={props.pages} template={template}>
             <FieldList fields={settings} at={(name) => name} controller={controller} />
@@ -130,6 +146,22 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
         )}
       </div>
     </>
+  )
+}
+
+/** The photos nobody has described yet. It stands at the end of the form and not with what is saved, where it read like a mistake just made. */
+function Undescribed({ controller }: { readonly controller: Editor.Controller }) {
+  const count = useAtomValue(Editor.undescribedCountAtom)
+  const first = useAtomValue(Editor.undescribedPathAtom)
+  if (first === null) return null
+  return (
+    <p className="hint form-end">
+      Wenn du Zeit hast:{" "}
+      <button className="chipbtn" type="button" onClick={() => controller.describe(first)}>
+        {count === 1 ? "1 Foto beschreiben" : `${count} Fotos beschreiben`}
+      </button>
+      , für alle, die {count === 1 ? "es" : "sie"} nicht sehen können.
+    </p>
   )
 }
 
@@ -440,6 +472,7 @@ function LinkInput({ field, path, controller }: EditorProps<Dump.LinkField>) {
         none={field.required === true ? undefined : "Kein Link"}
         problem={problem}
         help={field.help}
+        controller={controller}
         onChange={(next) => {
           setValue(next)
           controller.schedule()

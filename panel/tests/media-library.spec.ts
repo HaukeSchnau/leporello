@@ -249,7 +249,7 @@ test("a new version that arrives after the person opened another file goes to it
   await expect(page.getByText("Die neue Fassung von „Ein Laib Brot“ ist hochgeladen, aber noch nicht online.")).toBeVisible()
   expect((await record(site, BROT)).file.name).toBe(before)
   await expect(fileView(page).getByRole("heading", { level: 1 })).toHaveText("Preisliste")
-  await expect(status(page)).toHaveText("Online")
+  await expect(status(page)).toHaveText("Auf keiner Seite")
 })
 
 test("a PDF uploaded to the library has its text read, and one that can't be read is still added with a note", async ({ page, site }) => {

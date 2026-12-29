@@ -37,6 +37,8 @@ final class Template
     private ?string $toneField = null;
     /** @var array{field: string, hides: bool}|null */
     private ?array $menuField = null;
+    /** @var array{field: string, hides: bool}|null */
+    private ?array $cardField = null;
 
     private function __construct(
         public readonly string $name,
@@ -165,6 +167,23 @@ final class Template
     public function isInMenu(Page $page): ?bool
     {
         return $this->menuField === null ? null : ($page->field($this->menuField['field']) === true) !== $this->menuField['hides'];
+    }
+
+    /**
+     * The toggle Field by which the overview above shows a card of the Page: on when it does, or with $hides on when it
+     * doesn't. The panel's list of Pages says it beside one that the menu lacks.
+     */
+    public function cardField(string $field, bool $hides = false): self
+    {
+        $this->cardField = ['field' => $field, 'hides' => $hides];
+
+        return $this;
+    }
+
+    /** Whether the overview above shows a card of $page by the toggle that decides it, or null for a Template without one. */
+    public function hasCard(Page $page): ?bool
+    {
+        return $this->cardField === null ? null : ($page->field($this->cardField['field']) === true) !== $this->cardField['hides'];
     }
 
     public function isOnce(): bool
@@ -325,6 +344,9 @@ final class Template
         if ($this->menuField !== null && !$this->field($this->menuField['field']) instanceof Toggle) {
             $problems[] = ['path' => $path, 'message' => "is in the menu by {$this->menuField['field']}, which is not one of its toggle Fields"];
         }
+        if ($this->cardField !== null && !$this->field($this->cardField['field']) instanceof Toggle) {
+            $problems[] = ['path' => $path, 'message' => "has a card by {$this->cardField['field']}, which is not one of its toggle Fields"];
+        }
         if ($this->toneField !== null) {
             $field = $this->field($this->toneField);
             $strange = $field instanceof Select && !$field->isMultiple() ? array_filter($field->values(), static fn (string $tone): bool => !$site->hasTone($tone)) : null;
@@ -338,7 +360,7 @@ final class Template
         return $problems;
     }
 
-    /** @return array{label: string, description?: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false, under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, description?: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false, under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, cardField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
@@ -353,6 +375,7 @@ final class Template
             + ($this->tone === null ? [] : ['tone' => $this->tone])
             + ($this->toneField === null ? [] : ['toneField' => $this->toneField])
             + ($this->menuField === null ? [] : ['menuField' => ['field' => $this->menuField['field']] + ($this->menuField['hides'] ? ['hides' => true] : [])])
+            + ($this->cardField === null ? [] : ['cardField' => ['field' => $this->cardField['field']] + ($this->cardField['hides'] ? ['hides' => true] : [])])
             + ['fields' => $this->fields->toDump()];
     }
 }

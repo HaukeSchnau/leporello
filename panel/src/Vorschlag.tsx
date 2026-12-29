@@ -229,8 +229,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
           <PreviewLinks
             record={id}
             csrf={csrf}
-            shows="die Website mit diesem Vorschlag"
-            ends="oder bis er online geht oder abgelehnt wird"
+            what="den Vorschlag"
           />
         </Vorschau>
       )}

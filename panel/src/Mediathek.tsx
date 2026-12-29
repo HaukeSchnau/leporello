@@ -8,6 +8,7 @@ import { Fotos } from "./Fotos.tsx"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Link } from "./Link.ts"
+import { WHAT_IT_DOES } from "./NewVersion.tsx"
 import { Route } from "./Route.ts"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
@@ -74,6 +75,7 @@ export function Mediathek({ controller, only }: { readonly controller: Editor.Co
           {place.upload}
         </label>
       </header>
+      {place.title === "Dokumente" && (library.kind !== "loaded" || files.length > 0) && <p className="hint">{WHAT_IT_DOES}</p>}
       {library.kind === "loading" && <p className="hint">Einen Moment …</p>}
       {library.kind === "failed" && <p className="hint">Das ließ sich gerade nicht laden.</p>}
       {library.kind === "loaded" && files.length === 0 && (

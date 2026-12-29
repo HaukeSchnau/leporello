@@ -40,7 +40,7 @@ final class VersionsApiTest extends TestCase
 
         self::assertSame([2, 1, 0], array_column(self::rows($list['versions']), 'seq'));
         self::assertSame([['Titel: „Zweite“ statt „Erste“', 'Titel auf Englisch: „Second“, vorher leer'], ['Titel: „Erste“ statt „Brotbackkurs“', 'Raum: „Keller“ statt „Backstube“'], ['Stand davor']], array_column(self::rows($list['versions']), 'what'));
-        self::assertSame([['id' => $this->annaId, 'name' => 'anna'], null], [self::rows($list['versions'])[1]['who'], self::rows($list['versions'])[2]['who']]);
+        self::assertSame([['id' => $this->annaId, 'name' => 'anna@backstube-moewe.test'], null], [self::rows($list['versions'])[1]['who'], self::rows($list['versions'])[2]['who']]);
         self::assertFalse($list['more']);
         self::assertSame(['Zweite', 'Keller'], [$this->was(2)['title'], $this->was(2)['raum']]);
         self::assertSame(['Erste', 'Keller'], [$this->was(1)['title'], $this->was(1)['raum']]);

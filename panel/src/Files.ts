@@ -33,7 +33,7 @@ export const make = (options: {
   readonly uploads: Uploads.Controller
   readonly onUnauthorized: (failure: Api.Unauthorized) => void
   /** Something went online: about the file, when it is one. */
-  readonly onChanged: (file: string | null) => void
+  readonly onChanged: (file: string | null) => Promise<void>
 }) => {
   const { registry, csrf } = options
   const say = (text: string, undo: Done["undo"] = null, href?: string) => registry.set(doneAtom, { text, undo, at: window.location.hash, ...(href === undefined ? {} : { href }) })
@@ -86,28 +86,35 @@ export const make = (options: {
   }
 
   /** A new version is in the person's draft, and the file shows it beside the one online. */
-  const arrived = ({ file, title }: Uploads.Exchanged) => (answer: Api.NewVersion) => {
+  const arrived = ({ file, title }: Uploads.Exchanged) => (answer: Api.NewVersion): Promise<void> => {
     const href = `#/medien/${file}`
     const isElsewhere = window.location.hash !== href
     if (answer.result === "same") say(`Das ist genau die Datei, die bei „${title}“ schon online ist.`)
     else if (isElsewhere) say(`Die neue Fassung von „${title}“ ist hochgeladen, aber noch nicht online.`, null, href)
-    options.onChanged(file)
+    return options.onChanged(file)
+  }
+
+  /** Uploads a new version and shows the file, where it stands beside the one online until the person publishes it. */
+  const replace = (upload: File, exchanged: Uploads.Exchanged) => {
+    registry.set(doneAtom, null)
+    window.location.hash = `#/medien/${exchanged.file}`
+    options.uploads.toVersion(upload, exchanged, arrived(exchanged))
   }
 
   return {
     say,
     why,
     start: () => void options.uploads.resume(arrived, options.onChanged),
-    /** Uploads a new version and shows the file, where it stands beside the one online until the person publishes it. */
-    replace: (upload: File, exchanged: Uploads.Exchanged) => {
-      registry.set(doneAtom, null)
-      window.location.hash = `#/medien/${exchanged.file}`
-      options.uploads.toVersion(upload, exchanged, arrived(exchanged))
+    replace,
+    /** The person said that the file on its way to the library is the new version of `older`. */
+    exchange: (id: number, upload: File, older: Api.MediaFile) => {
+      options.uploads.remove(id)
+      replace(upload, { file: older.id, title: Link.fileName(older) })
     },
     /** Has the person's draft bring an earlier version back. */
     bringBack: async (exchanged: Uploads.Exchanged, version: Api.Version) => {
       const answer = await run(Api.useVersion({ csrf, id: exchanged.file, name: version.name }))
-      if (answer !== null) arrived(exchanged)(answer)
+      if (answer !== null) await arrived(exchanged)(answer)
     },
     plan: (files: ReadonlyArray<string>) => run(Api.planDeletion({ csrf, files })),
     /**

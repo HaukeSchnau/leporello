@@ -109,3 +109,13 @@
   font-weight: 600;
   border-bottom-color: var(--c-ink);
 }
+
+/* At the end of the form, apart from what one fills in. */
+.page-end {
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--c-line);
+}
+.page-end > .btn-sm:not(:hover) {
+  color: var(--c-mute);
+}

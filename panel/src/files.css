@@ -75,6 +75,10 @@
   font-size: calc(12px + var(--up));
 }
 
+.media .img-acts + .hint {
+  margin-top: 6px;
+}
+
 /* The list of documents. */
 .dk-all {
   display: flex;
@@ -400,6 +404,10 @@
   border-radius: 4px;
 }
 
+.lk-room {
+  visibility: hidden;
+}
+
 .lk-t {
   display: grid;
   min-width: 0;
@@ -505,7 +513,7 @@
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .dk-new {
+  .dk-row > .dk-new {
     grid-column: 2;
     justify-self: start;
     margin-top: 4px;
@@ -522,4 +530,34 @@
   .ts > span {
     flex: 1;
   }
+}
+
+/* The photos the Page has already, each one press away. They have their room before the library is there. */
+.img-own {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.img-own > .hint {
+  grid-column: 1 / -1;
+  font-size: calc(12px + var(--up));
+  color: var(--c-mute);
+}
+.img-own > button {
+  padding: 0;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--c-bg);
+}
+.img-own img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.img-own > button:is(:hover, [aria-pressed="true"]) {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 1px;
 }

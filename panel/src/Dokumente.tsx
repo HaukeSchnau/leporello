@@ -7,6 +7,8 @@ import { Kind } from "./Kind.ts"
 import { Link } from "./Link.ts"
 import { Ticked, toggled } from "./Loeschen.tsx"
 import { PageTree } from "./PageTree.ts"
+import { NewVersion } from "./NewVersion.tsx"
+import { Modal } from "./RichTextInput.tsx"
 import { type Choice, isUnused, Shelf, START, type View } from "./Shelf.tsx"
 import { Uploads } from "./Uploads.ts"
 
@@ -35,6 +37,32 @@ export const standsOn = (uses: ReadonlyArray<Api.UsedOn>): string => {
   if (uses.length === 0) return "Steht auf keiner Seite"
   const names = uses.slice(0, NAMED).map(PageTree.called)
   return `Steht auf: ${names.join(", ")}${uses.length > NAMED ? ` und ${uses.length - NAMED} weiteren` : ""}`
+}
+
+const both = new Intl.ListFormat("de")
+
+/** Asks about a document that goes to the library, or into a Field, and is likely the new version of one the website has. */
+export function IsNewer({ controller }: { readonly controller: Editor.Controller }) {
+  const asked = useAtomValue(Uploads.uploadsAtom).find((upload) => upload.state.kind === "asking")
+  if (asked?.state.kind !== "asking") return null
+  const { upload, older } = asked.state
+  const uses = older.uses ?? []
+  const names = uses.slice(0, NAMED).map(PageTree.called)
+  return (
+    <Modal key={asked.id} title={`Ist das die neue Fassung von „${Link.fileName(older)}“?`} onClose={() => controller.uploads.remove(asked.id)}>
+      <p className="rg-p">
+        Du hast „{upload.name}“ gewählt. Die bisherige Fassung steht auf {both.format(uses.length > NAMED ? [...names, `${uses.length - NAMED} weiteren`] : names)}.
+      </p>
+      <div className="dlg-b">
+        <button className="btn-pri" type="button" onClick={() => controller.files.exchange(asked.id, upload, older)}>
+          Ja, austauschen
+        </button>
+        <button className="btn-sm" type="button" onClick={() => controller.uploads.keepBoth(asked.id)}>
+          Nein, beide behalten
+        </button>
+      </div>
+    </Modal>
+  )
 }
 
 /** Every document, by name: where it stands, since when, and a new version in one press. Sound and films are here too. */
@@ -96,26 +124,5 @@ function Row(props: { readonly file: Api.MediaFile; readonly ticked: boolean; re
       </a>
       <NewVersion file={file.id} type={file.type} name={name} controller={controller} />
     </li>
-  )
-}
-
-/** One press and a file, and the new version shows beside the one online, until the person publishes it for every Page. */
-export function NewVersion(props: { readonly file: string; readonly type: string; readonly name: string; readonly label?: string; readonly controller: Editor.Controller }) {
-  const busy = useAtomValue(Uploads.exchangingAtom(props.file))
-  return (
-    <label className="btn-sm img-up dk-new" data-busy={busy ? "" : undefined}>
-      <input
-        type="file"
-        aria-label={`Neue Fassung für ${props.name}`}
-        accept={Kind.ACCEPT[Kind.of(props.type)]}
-        disabled={busy}
-        onChange={(event) => {
-          const chosen = event.currentTarget.files?.[0]
-          event.currentTarget.value = ""
-          if (chosen !== undefined) props.controller.files.replace(chosen, { file: props.file, title: props.name })
-        }}
-      />
-      {props.label ?? "Neue Fassung"}
-    </label>
   )
 }

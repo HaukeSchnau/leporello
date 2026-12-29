@@ -18,10 +18,10 @@ final readonly class Account
         public ?string $name = null,
     ) {}
 
-    /** What colleagues see of the person: their name, or else the part of the address before the @. */
+    /** What colleagues see of the person: their name, or else their address, which tells them who "admin" is. */
     public function displayName(): string
     {
-        return $this->name ?? explode('@', $this->email, 2)[0];
+        return $this->name ?? $this->email;
     }
 
     /** @return array{id: string, email: string, role: string, name: ?string, displayName: string} what the API and the CLI show; never the hash */

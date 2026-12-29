@@ -101,6 +101,10 @@ final class SchemaCheckTest extends TestCase
             ["Template::make('artikel', 'Artikel')" => "Template::make('artikel', 'Artikel')->menuField('title')"],
             [['path' => 'templates/artikel', 'message' => 'is in the menu by title, which is not one of its toggle Fields']],
         ];
+        yield 'a card by a Field that is no toggle' => [
+            ["Template::make('abschnitte', 'Seite mit Abschnitten')" => "Template::make('abschnitte', 'Seite mit Abschnitten')->cardField('title')"],
+            [['path' => 'templates/abschnitte', 'message' => 'has a card by title, which is not one of its toggle Fields']],
+        ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [

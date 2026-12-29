@@ -201,7 +201,7 @@ for (const width of [1440, 390]) {
       const link = await linkOnSheet(page)
       expect((await lost.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
       await closeSheet(page)
-      await expect(ben).toContainText("Nach verlorenem Handy zurückgesetzt von anna am")
+      await expect(ben).toContainText("Nach verlorenem Handy zurückgesetzt von anna@backstube-moewe.test am")
 
       const phone = await phoneOf(browser)
       await withFingerprint(phone)
