@@ -902,7 +902,7 @@ final class TwoPeopleTest extends TestCase
             $this->ids[] = self::text($entry['id']);
         }
         self::assertCount(count($this->model->log), $this->ids, 'Each act that goes online is one entry of the history.');
-        $all = array_map(static fn (array $draft): string => (self::text($draft['by']) === 'anna' ? 'anna' : 'ben') . ' ' . self::text($draft['record']), self::rows(self::body($this->call('anna', 'GET', 'pages'))['drafts']));
+        $all = array_map(static fn (array $draft): string => ($draft['mine'] === true ? 'anna' : 'ben') . ' ' . self::text($draft['record']), self::rows(self::body($this->call('anna', 'GET', 'pages'))['drafts']));
         $held = array_merge(...array_map(static fn (string $person, array $drafts): array => array_map(static fn (string $record): string => "$person $record", array_keys($drafts)), array_keys($this->model->drafts), array_values($this->model->drafts)));
         sort($all);
         sort($held);
