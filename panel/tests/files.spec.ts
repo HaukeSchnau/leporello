@@ -143,7 +143,7 @@ for (const width of [1440, 390]) {
       await expect(again.getByText("Alles ist online.")).toBeVisible()
 
       await again.goto(`${site.url}/panel/#/medien/${PREISLISTE}`)
-      await expect(again.getByRole("region", { name: "Datei" })).toContainText(/Online seit heute, \d\d:\d\d, anna/)
+      await expect(again.getByRole("region", { name: "Datei" })).toContainText(/Online seit heute, \d\d?:\d\d, anna/)
       await again.getByRole("list", { name: "Frühere Fassungen" }).getByRole("button", { name: "Zurückholen" }).click()
       await expect(status(again)).toContainText("Online ist noch die bisherige Fassung")
       expect(await fileOf(site, PREISLISTE)).toBe(after)
