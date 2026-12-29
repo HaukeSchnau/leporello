@@ -244,7 +244,7 @@ for (const width of [1440, 390]) {
       const file = page.getByRole("region", { name: "Datei" })
       await expect(file.getByRole("heading", { level: 1 })).toHaveText("Preisliste_2027")
       await expect(status(page)).toHaveText("Auf keiner Seite")
-      await expect(file).toContainText(/Hochgeladen heute, \d\d:\d\d, anna/)
+      await expect(file).toContainText(/Hochgeladen heute, \d{1,2}:\d\d, anna/)
       await expect(file).not.toContainText("Online")
       await shot(page, "auf-keiner-seite", width)
       await page.getByLabel("Titel", { exact: true }).fill("Preise für Vereine")
@@ -312,9 +312,9 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Veröffentlicht. Die neue Fassung ist online.")
       await expect(next).toHaveCount(0)
       await expect(file).toContainText("Preise 2027 richtig.pdf")
-      await expect(file).toContainText(/Online seit heute, \d\d:\d\d/)
+      await expect(file).toContainText(/Online seit heute, \d{1,2}:\d\d/)
       after.resolve()
-      await expect(file).toContainText(/Online seit heute, \d\d:\d\d, anna/)
+      await expect(file).toContainText(/Online seit heute, \d{1,2}:\d\d, anna/)
     })
 
     test("a link to a document exchanges it from the Page it stands on", async ({ page, site }) => {

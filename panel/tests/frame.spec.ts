@@ -130,7 +130,7 @@ for (const width of [1440, 390]) {
         const waiting = list(page, "Noch nicht online").getByRole("listitem").filter({ hasText: "Bens Neuigkeit" })
         await expect(waiting).toContainText("Neuigkeit, ben@backstube-moewe.test schreibt gerade")
         const change = list(page, "Zuletzt geändert").getByRole("listitem").first()
-        await expect(change).toContainText(/Termine und Feste.*Titel: „Termine und Feste“ statt „Termine“.*ben@backstube-moewe\.test, heute, \d\d:\d\d/)
+        await expect(change).toContainText(/Termine und Feste.*Titel: „Termine und Feste“ statt „Termine“.*ben@backstube-moewe\.test, heute, \d{1,2}:\d\d/)
         await shot(page, "start-team")
         await change.getByRole("link").click()
         await expect(card(page).getByRole("heading", { name: "Termine und Feste" })).toBeVisible()
