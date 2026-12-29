@@ -309,6 +309,9 @@ interface Answer {
   readonly body: unknown
 }
 
+/** How far the server's clock is ahead of this device's, by the `Date` of its last answer: a press names its time, which the server holds against its own. */
+let ahead = 0
+
 export const send = (
   method: "GET" | "POST" | "PUT" | "DELETE",
   route: string,
@@ -329,6 +332,8 @@ export const send = (
         },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       })
+      const at = Date.parse(response.headers.get("Date") ?? "")
+      if (!Number.isNaN(at)) ahead = at - Date.now()
       const text = await response.text()
       return { status: response.status, body: text === "" ? null : JSON.parse(text) }
     },
@@ -945,15 +950,18 @@ const Published = Schema.Struct({ result: Schema.Literals(["live", "already"]), 
 /** The editing Change set as the panel last saw it. The server takes any other for another tab's. */
 type Seen = Pick<Draft.Request, "changeSet" | "rev" | "with">
 
+/** What a press sends that takes the draft out of the person's hands: the set, and the changes the form holds (Draft.held()). */
+type Held = Pick<Draft.Request, "changeSet" | "rev" | "changes">
+
 /**
  * The ID of the Change set that a press makes at once, which the request names (`as`). The server makes the set under it,
  * so the same request is the same press however often and however late it arrives, and is told what became of it.
  */
-const press = (): { readonly as: string } => ({ as: `cs_${FieldPath.ulid()}` })
+const press = (): { readonly as: string } => ({ as: `cs_${FieldPath.ulid(Date.now() + ahead)}` })
 
 /** Publishes the editing Change set, and answers the ID it went live with. */
-export const publish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen }) =>
-  send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: options.seen }).pipe(
+export const publish = (options: { readonly csrf: string; readonly page: string; readonly held: Held }) =>
+  send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: options.held }).pipe(
     Effect.flatMap(decode(Published)),
     Effect.map((answer) => answer.id),
   )
@@ -980,8 +988,8 @@ export const takeOfflineLater = (options: { readonly csrf: string; readonly page
   )
 
 /** Discards the editing Change set. Its ID brings it back. */
-export const discardDraft = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen }) =>
-  send("POST", `${at(options.page)}/change-set/discard`, { csrf: options.csrf, body: options.seen }).pipe(
+export const discardDraft = (options: { readonly csrf: string; readonly page: string; readonly held: Held }) =>
+  send("POST", `${at(options.page)}/change-set/discard`, { csrf: options.csrf, body: options.held }).pipe(
     Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))),
     Effect.asVoid,
   )
@@ -1188,8 +1196,8 @@ export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
 export const scheduled = send("GET", "scheduled").pipe(Effect.flatMap(decode(Schedule)))
 
 /** Schedules the draft on the Site's wall clock. It fails with Conflicted when a Field changed since. */
-export const schedulePublish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen; readonly start: string | null; readonly end: string | null }) =>
-  send("POST", `${at(options.page)}/change-set/schedule`, { csrf: options.csrf, body: { ...options.seen, start: options.start, end: options.end } }).pipe(
+export const schedulePublish = (options: { readonly csrf: string; readonly page: string; readonly held: Held; readonly start: string | null; readonly end: string | null }) =>
+  send("POST", `${at(options.page)}/change-set/schedule`, { csrf: options.csrf, body: { ...options.held, start: options.start, end: options.end } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("approved") }))),
     Effect.asVoid,
   )

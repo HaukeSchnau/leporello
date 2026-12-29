@@ -50,12 +50,12 @@ use Leporello\TestHooks;
  * person's hands, and all three take the whole of it as one set: publishing, scheduling and discarding. Two bring a
  * set back, taking it back from the schedule and restoring it, and both give each record its draft again (apart()).
  *
- * Whatever acts on a draft names all a tab saw of it (Seen): the first part's ID and `rev`, or none and 0 where there
- * was no draft, and the `rev` of each further part. Anything else is stale, so a second tab never overwrites what the
- * first saved since, not even in a new set after the first tab published the one both had open, and nothing goes
- * online, into the schedule or into the trash that the tab did not show. A request from a release that names the
- * first part alone holds while the draft has that one part. What a Page's autosave says about a file is set in the
- * draft of the file and leaves the rest of it: the panel sends what the person changed there since it last heard.
+ * Whatever acts on a draft names what its tab builds on (Seen, isAsSeen()): the first part's ID and `rev`, or none
+ * and 0 where there was no draft, and for the further parts either what the form holds of them or the `rev` of each.
+ * Anything else is stale. So a second tab never overwrites what the first saved since, not even in a new set after
+ * the first tab published the one both had open, and nothing goes online, into the schedule or into the trash but
+ * what the form held. What a Page's autosave says about a file is set in the draft of the file and leaves the rest of
+ * it: the panel sends what the person changed there since it last heard.
  *
  * An upload of several files has a set of its own, which adds each to the library (arriving()). It is no
  * draft of any record, and goes live by itself with the last file.
@@ -66,7 +66,7 @@ use Leporello\TestHooks;
  * A resolution's `now` is the live value the person chose against.
  *
  * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}
- * @phpstan-type Seen array{?string, int, array<string, int>}
+ * @phpstan-type Seen array{?string, int, array<string, int>, ?list<Edit>}
  * @phpstan-type Resolution array{page: string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
  * @phpstan-type Moved array{page: string, field: string, lang?: string, now: mixed}
  * @phpstan-import-type Use from \Leporello\Media\Uses
@@ -141,6 +141,30 @@ final readonly class EditingChangeSets
     private function goesWithAPage(ChangeSet $ofFile): bool
     {
         return $ofFile->changesFieldsOnly() && $this->publish->lost($ofFile->changes) === [];
+    }
+
+    /**
+     * Whether $now, the draft of $record or null for none, is what a tab builds on. It is told by the ID and `rev` of
+     * its first part. Of what it says about files, a tab that is about to put it online, into the schedule or into the
+     * trash says what its form holds: the same places with the same `after`, so that nothing goes there which the
+     * person did not have before them, whatever the panel heard of meanwhile. An autosave, and a panel that sends no
+     * such list, names the `rev` of each further draft instead, and one that names none saw none.
+     *
+     * @param Seen $seen
+     */
+    public function isAsSeen(?ChangeSet $now, string $record, array $seen): bool
+    {
+        if (!ChangeSet::isAsSeen($now, $seen[0], $seen[1])) {
+            return false;
+        }
+        if ($seen[3] === null) {
+            return ($now->with ?? []) == $seen[2];
+        }
+        $about = static fn (FieldChange $change): bool => $change->page !== $record;
+        $held = array_values(array_filter(array_map(static fn (array $edit): FieldChange => new FieldChange($edit['page'] ?? $record, $edit['field'], $edit['lang'], null, $edit['after']), $seen[3]), $about));
+        $after = static fn (array $change): mixed => $change['after'];
+
+        return Json::equal(array_map($after, $this->byAddress($held)), array_map($after, $this->byAddress(array_values(array_filter($now->changes ?? [], $about)))));
     }
 
     /** @param list<ChangeSet> $sets */
@@ -315,7 +339,7 @@ final readonly class EditingChangeSets
             $now = $this->of($author, $page);
             // The autosave in flight edits the set at hand, empties it, or starts one the tab has no ID of yet.
             $canHoldIt = $inFlight !== null && ($now === null || $seen[0] === null || $now->id === $seen[0]);
-            if (!ChangeSet::isAsSeen($now, $seen) && !($canHoldIt && $this->holds($author, $page, $inFlight))) {
+            if (!$this->isAsSeen($now, $page, $seen) && !($canHoldIt && $this->holds($author, $page, $inFlight, $seen[2]))) {
                 return ['result' => 'stale', 'changeSet' => $now];
             }
 
@@ -410,7 +434,7 @@ final readonly class EditingChangeSets
         return $this->publish->hold(function () use ($author, $page, $was, $resolutions): array {
             $parts = $this->parts($author, $page);
             $seen = self::whole($parts);
-            if ($seen === null || !ChangeSet::isAsSeen($seen, $was)) {
+            if ($seen === null || !$this->isAsSeen($seen, $page, $was)) {
                 return ['result' => 'stale', 'changeSet' => $seen];
             }
             [$put, $drop, $answered] = [[], [], 0];
@@ -628,7 +652,7 @@ final readonly class EditingChangeSets
     {
         return $this->publish->hold(function () use ($author, $record, $seen): array {
             $set = $this->of($author, $record);
-            if ($set === null || !ChangeSet::isAsSeen($set, $seen)) {
+            if ($set === null || !$this->isAsSeen($set, $record, $seen)) {
                 $dropped = $seen[0] === null ? null : $this->pendingSet($seen[0]);
 
                 return $dropped !== null && $dropped->isDroppedBy($author) && $dropped->rev === $seen[1]
@@ -692,7 +716,7 @@ final readonly class EditingChangeSets
         if ($set === null) {
             return ['result' => 'missing', 'id' => (string) $seen[0]];
         }
-        if (!ChangeSet::isAsSeen($set, $seen)) {
+        if (!$this->isAsSeen($set, $record, $seen)) {
             return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
         }
 
@@ -858,14 +882,22 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * Whether $author's drafts are what saving $inFlight on top of them leaves, so the autosave in flight already
-     * arrived: every Field it sends is held with that value, and the draft of the record holds no other. A set it
+     * Whether $author's drafts are what saving $inFlight on top of what the tab knew leaves, so the autosave in flight
+     * already arrived and nothing else did: every Field it sends is held with that value, the draft of the record
+     * holds no other, and each further draft that it did not write is at the `rev` the tab named ($with). A set it
      * emptied is gone.
      *
      * @param list<Edit> $inFlight
+     * @param array<string, int> $with
      */
-    private function holds(string $author, string $page, array $inFlight): bool
+    private function holds(string $author, string $page, array $inFlight, array $with): bool
     {
+        $written = [$page => true] + array_fill_keys(array_filter(array_column($inFlight, 'page'), is_string(...)), true);
+        foreach ($this->parts($author, $page) as $part) {
+            if (!isset($written[self::recordOf($part)]) && ($with[$part->id] ?? null) !== $part->rev) {
+                return false;
+            }
+        }
         [$drafts, $problems] = $this->planned($author, $page, $inFlight, $this->own($author, $page)->changes ?? []);
         foreach ($problems === [] ? $drafts : [] as [$set, $changes]) {
             if (!Json::equal($this->byAddress($changes), $this->byAddress($set->changes ?? []))) {

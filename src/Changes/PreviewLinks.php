@@ -15,9 +15,11 @@ use Leporello\TestHooks;
  * Preview links, one file each in `storage/preview-links/`, named by the SHA-256 of the token. The file holds the
  * token as well, so the panel can show the link while it lives: whoever can read the file reads the draft beside it anyway.
  *
- * A link lives for 7 days, until it is revoked, and only while its Change set is still a draft or an
- * open Proposal: publishing the set, discarding or rejecting it ends every link to it without touching the links' files.
- * A link to a person's draft of a Page names the Page too, and one of the drafts that made it up when the link was made.
+ * A link lives for 7 days, until it is revoked, and only while its Change set is still a draft or an open Proposal:
+ * publishing the set, discarding or rejecting it ends every link to it without touching the links' files. A link to a
+ * Page (`record`) is the Page's and its `author`'s, who is whoever has the draft now: it shows all they have open on
+ * the Page, while they have something open there and the draft it was made of is still one, wherever that lies by
+ * now. Listing, ending and opening a link ask the same question (isTo(), living()).
  */
 final readonly class PreviewLinks
 {
@@ -26,15 +28,20 @@ final readonly class PreviewLinks
     /** `lpv_` and 128 random bits in URL-safe base64. */
     private const string FORMAT = '/\Alpv_[A-Za-z0-9_-]{22}\z/';
 
+    /** @param ?\Closure(string, string): ?ChangeSet $draftOf an author's draft of a Page as the panel shows it, for whoever opens or lists links */
     private function __construct(
         private string $folder,
         private Pending $pending,
         private AtomicFiles $files,
+        private ?\Closure $draftOf = null,
     ) {}
 
     public static function of(SiteFiles $site): self
     {
-        return new self($site->storage('preview-links'), Pending::in($site->content, $site->schema()->sourceLanguage()), new AtomicFiles($site->storage('tmp')));
+        $schema = $site->schema();
+        $sets = static fn (): EditingChangeSets => new EditingChangeSets($site->content, $schema, Publish::reading($site, $schema));
+
+        return new self($site->storage('preview-links'), Pending::in($site->content, $schema->sourceLanguage()), new AtomicFiles($site->storage('tmp')), static fn (string $author, string $page): ?ChangeSet => $sets()->of($author, $page));
     }
 
     /** Those of the Site whose `content/` folder is $content, which are none when it has no folder for them. */
@@ -45,7 +52,7 @@ final readonly class PreviewLinks
         return new self("$storage/preview-links", $pending, new AtomicFiles("$storage/tmp"));
     }
 
-    /** @param ?string $record the Page, for a link to $author's draft of it, of which $set is a part */
+    /** @param ?string $record the Page, for a link to $author's draft of it, of which $set is a part: the one a release before this shows */
     public function create(ChangeSet $set, string $author, ?string $record = null): PreviewLink
     {
         $this->prune();
@@ -75,22 +82,23 @@ final readonly class PreviewLinks
     }
 
     /**
-     * @param string ...$changeSets a Change set, or the parts of a draft of the Page $record
+     * @param string $to a Change set, or a Page
+     * @param ?string $author whose draft of the Page
      * @return list<PreviewLink> the living links to it, oldest first
      */
-    public function to(?string $record, string ...$changeSets): array
+    public function to(string $to, ?string $author = null): array
     {
-        $links = array_values(array_filter($this->all(), fn (PreviewLink $link): bool => self::isTo($link, $record, $changeSets) && $this->living($link) !== null));
+        $links = array_values(array_filter($this->all(), fn (PreviewLink $link): bool => $this->isTo($link, $to, $author) && $this->living($link) !== null));
         usort($links, static fn (PreviewLink $a, PreviewLink $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
 
         return $links;
     }
 
     /** Revokes the link $id to what to() takes. False when there is no such link. */
-    public function revoke(string $id, ?string $record, string ...$changeSets): bool
+    public function revoke(string $id, string $to, ?string $author = null): bool
     {
         foreach ($this->all() as $file => $link) {
-            if ($link->id === $id && self::isTo($link, $record, $changeSets)) {
+            if ($link->id === $id && $this->isTo($link, $to, $author)) {
                 return unlink($file);
             }
         }
@@ -99,14 +107,16 @@ final readonly class PreviewLinks
     }
 
     /**
-     * Whether $link shows one of $changeSets, for the Page $record if it names a Page: what a person wrote about a photo
-     * is part of their draft of every Page that shows it, and a link shows one of those Pages.
-     *
-     * @param array<string> $changeSets
+     * Whether $link is one to the Change set $to, or to $author's draft of the Page $to. One from before links knew
+     * their Page shows the draft of the Page alone, by its ID.
      */
-    private static function isTo(PreviewLink $link, ?string $record, array $changeSets): bool
+    private function isTo(PreviewLink $link, string $to, ?string $author): bool
     {
-        return in_array($link->changeSet, $changeSets, true) && ($link->record === null || $link->record === $record);
+        return match (true) {
+            $author === null => $link->changeSet === $to,
+            $link->record === null => $this->pending->get($link->changeSet)?->isEditingOf($author, $to) === true,
+            default => $link->record === $to && $link->author === $author,
+        };
     }
 
     /**
@@ -123,12 +133,17 @@ final readonly class PreviewLinks
         }
     }
 
-    /** Has the links to the draft $from show the draft $to, into which someone took it over. */
+    /**
+     * Has the links to the draft $from show the draft $to, into which someone took it over. A link to a Page is theirs
+     * from then on: it shows what they have open on that Page.
+     */
     public function follow(string $from, string $to): void
     {
+        [$was, $now] = [$this->pending->get($from), $this->pending->get($to)];
         foreach ($this->all() as $file => $link) {
-            if ($link->changeSet === $from) {
-                $this->write($file, new PreviewLink($link->id, $to, $link->author, $link->createdAt, $link->expiresAt, $link->token, $link->record));
+            $isOfThePage = $link->record !== null && $link->record === $now?->record() && $link->author === $was?->author;
+            if ($link->changeSet === $from || $isOfThePage) {
+                $this->write($file, new PreviewLink($link->id, $to, $link->record === null || $now === null ? $link->author : $now->author, $link->createdAt, $link->expiresAt, $link->token, $link->record));
             }
         }
     }
@@ -144,7 +159,7 @@ final readonly class PreviewLinks
         ] + ($link->token === null ? [] : ['token' => $link->token]) + ($link->record === null ? [] : ['record' => $link->record])));
     }
 
-    /** The Change set a link shows, while the link lives. */
+    /** What a link shows, while the link lives: its Change set, or all that its author has open on its Page. */
     private function living(PreviewLink $link): ?ChangeSet
     {
         if (TestHooks::time() >= $link->expiresAt) {
@@ -152,15 +167,18 @@ final readonly class PreviewLinks
         }
         try {
             $set = $this->pending->get($link->changeSet);
+            if ($set === null || !($set->isDraft() || $set->isOpenProposal())) {
+                return null;
+            }
+
+            return $link->record === null || $this->draftOf === null ? $set : ($this->draftOf)($link->author, $link->record);
         } catch (ContentError) {
             return null;
         }
-
-        return $set !== null && ($set->isDraft() || $set->isOpenProposal()) ? $set : null;
     }
 
-    /** Deletes the files of links that no longer live, so the folder holds only living ones. */
-    private function prune(): void
+    /** Deletes the files of links that no longer live, so the folder holds only living ones and none comes back with a later draft. */
+    public function prune(): void
     {
         foreach ($this->all() as $file => $link) {
             if ($this->living($link) === null) {

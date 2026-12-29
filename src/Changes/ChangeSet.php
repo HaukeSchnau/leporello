@@ -676,15 +676,13 @@ final readonly class ChangeSet
     }
 
     /**
-     * Whether $set, null for none, is still as a tab last saw it: the set $id at $rev, or no set, which
-     * is null at 0, and with it the very drafts the tab saw, each at its `rev`. Every set counts its `rev` from 1, so
-     * a `rev` alone does not tell a draft from the one that was published before it.
-     *
-     * @param array{?string, int, array<string, int>} $seen the ID, the `rev`, and each further draft's `rev` by its ID
+     * Whether $set, null for none, is still the one a tab last saw: the set $id at $rev, or no set, which is null at
+     * 0. Every set counts its `rev` from 1, so a `rev` alone does not tell a draft from the one that was published
+     * before it.
      */
-    public static function isAsSeen(?self $set, array $seen): bool
+    public static function isAsSeen(?self $set, ?string $id, int $rev): bool
     {
-        return $set?->id === $seen[0] && ($set->rev ?? 0) === $seen[1] && ($set->with ?? []) == $seen[2];
+        return $set?->id === $id && ($set->rev ?? 0) === $rev;
     }
 
     /**

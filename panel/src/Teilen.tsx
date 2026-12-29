@@ -92,7 +92,7 @@ export function PreviewLinks(props: {
           {said?.kind === "link" && !said.isCopied && <ByHand url={said.link.url ?? ""} />}
           {said?.kind === "link" && (
             <p role="status">
-              {said.isCopied && "Kopiert. "}Wer den Link hat, liest {props.what} ohne Anmeldung, bis {Showing.lastDay(said.link)}.
+              {said.isCopied && "Kopiert. "}Wer den Link hat, liest {props.what} ohne Anmeldung, immer so, wie er gerade ist, bis {Showing.lastDay(said.link)}.
               {said.team.length > 0 && ` ${named(said.team)} ${said.team.length === 1 ? "sieht" : "sehen"} ihn auch ohne Link, auf der Startseite.`}{" "}
               <Press className="chipbtn" onPress={end}>
                 Link beenden

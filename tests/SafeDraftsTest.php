@@ -432,7 +432,7 @@ final class SafeDraftsTest extends TestCase
     public function testAPressThatArrivesAgainIsToldWhatItMadeWhateverHappenedSince(): void
     {
         // The panel names the set a press makes, so the request is the same one however late it arrives.
-        $change = ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y02', 'changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]];
+        $change = ['as' => $this->press(), 'changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]];
         $first = $this->ok('POST', 'media/details', $change);
         self::assertSame($change['as'], $first['id']);
         $this->asBen(fn (): array => $this->ok('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'credit', 'before' => null, 'after' => 'Ben Otto']]]));
@@ -450,12 +450,12 @@ final class SafeDraftsTest extends TestCase
         self::assertSame(['already', 'Ein Laib Brot'], [$this->asBen(fn (): mixed => $this->ok('POST', 'media/details', $change)['result']), $this->described()], 'Nobody else makes a set under that ID.');
         $draft = self::text(self::at($this->ok('PUT', self::DRAFT, ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Kurs am Deich']]]), 'changeSet', 'id'));
         self::assertSame([403, ['Kurs am Deich']], [$this->asBen(fn (): int => $this->api('POST', 'media/details', ['as' => $draft] + $change)['status']), $this->held()], 'Nor under the ID of a colleague\'s draft.');
-        self::assertSame('live', $this->ok('POST', 'media/details', ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y03'] + $change)['result'], 'Another press is another set.');
+        self::assertSame('live', $this->ok('POST', 'media/details', ['as' => $this->press()] + $change)['result'], 'Another press is another set.');
     }
 
     public function testAPlanToGoOfflineThatArrivesAgainIsThePlanThatWaitsAlsoOnceAColleagueMovedIt(): void
     {
-        $plan = ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y04', 'start' => '2090-10-12T10:00', 'end' => null];
+        $plan = ['as' => $this->press(), 'start' => '2090-10-12T10:00', 'end' => null];
         $id = self::text($this->ok('POST', 'pages/' . self::KURS . '/offline', $plan)['id']);
         $this->asBen(fn (): array => $this->ok('PUT', "scheduled/$id", ['before' => ['start' => '2090-10-12T10:00', 'end' => null], 'start' => '2090-11-12T10:00', 'end' => null]));
 
@@ -520,7 +520,8 @@ final class SafeDraftsTest extends TestCase
     public function testAPageThatGoesOfflineLaterTakesAlongNothingThatWaits(): void
     {
         $this->ok('PUT', self::DRAFT, ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Kurs am Deich'], ['page' => self::BROT, 'field' => 'alt', 'after' => 'Ein dunkler Laib']]]);
-        $plan = fn (): array => $this->ok('POST', 'pages/' . self::KURS . '/offline', ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y05', 'start' => '2090-12-20T10:00', 'end' => null]);
+        $press = $this->press();
+        $plan = fn (): array => $this->ok('POST', 'pages/' . self::KURS . '/offline', ['as' => $press, 'start' => '2090-12-20T10:00', 'end' => null]);
 
         self::assertSame(422, $this->api('POST', 'pages/' . self::KURS . '/offline', ['start' => 'morgen'])['status']);
         self::assertSame($plan(), $plan());
@@ -634,6 +635,84 @@ final class SafeDraftsTest extends TestCase
 
         $this->ok('POST', self::DRAFT . '/publish', $this->seen());
         self::assertSame(['Herbstfest', 'Noch nicht fertig'], [$this->live('title'), $this->described()], 'Pressed again with all of it in view, all of it goes.');
+    }
+
+    public function testWhatGoesOnlineIsWhatTheFormHoldsWhateverThePanelHeardOf(): void
+    {
+        $this->autosave(0, ['title' => 'Herbstfest']);
+        $form = [['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Herbstfest']];
+        // On another Page that shows the photo, the person begins a description. This tab hears of that draft, as in the answer to a save of its own, and shows nothing of it.
+        $this->ok('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['page' => self::BROT, 'field' => 'alt', 'after' => 'Noch nicht fertig']]]);
+        $heard = $this->seen();
+
+        foreach (['publish' => [], 'schedule' => ['start' => '2090-10-12T10:00', 'end' => null], 'discard' => []] as $verb => $more) {
+            self::assertSame([409, 'stale'], $this->refused('POST', self::DRAFT . "/$verb", $heard + $more + ['changes' => $form]), "$verb: the form holds the title alone.");
+        }
+        $other = [...$form, ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Etwas anderes']];
+        self::assertSame([409, 'stale'], $this->refused('POST', self::DRAFT . '/publish', $heard + ['changes' => $other]), 'Nor do other words at the same place count.');
+        self::assertSame(['Brotbackkurs', 'Ein Laib Brot'], [$this->live('title'), $this->described()]);
+
+        $shown = [...$form, ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Noch nicht fertig']];
+        $this->ok('POST', self::DRAFT . '/publish', ['changeSet' => $heard['changeSet'], 'rev' => $heard['rev'], 'changes' => $shown]);
+        self::assertSame(['Herbstfest', 'Noch nicht fertig'], [$this->live('title'), $this->described()], 'With the same words on the form, they go.');
+
+        // A draft of the Page that is about its photo alone goes by the list too, though the tab names that very draft.
+        $this->describesThePhoto('Nur das Foto');
+        self::assertSame([409, 'stale'], $this->refused('POST', self::DRAFT . '/publish', $this->seen() + ['changes' => []]));
+        self::assertSame('Noch nicht fertig', $this->described());
+    }
+
+    public function testALinkToShowSomeoneIsThePagesForListingEndingAndOpeningAlike(): void
+    {
+        $this->describesThePhoto('Bitte Korrektur lesen');
+        $link = self::at($this->ok201('POST', 'pages/' . self::KURS . '/preview-links', null), 'link');
+        self::assertIsArray($link);
+        $path = (string) parse_url(self::text($link['url']), PHP_URL_PATH);
+        $links = fn (): array => array_column($this->rows($this->ok('GET', 'pages/' . self::KURS . '/preview-links')['links']), 'id');
+        // The person chooses another photo, so the draft the link was made of is no part of the Page's any more.
+        $this->ok('PUT', self::DRAFT, $this->seen() + ['changes' => [['field' => 'bild', 'after' => $this->newPhoto(640)]]]);
+        self::assertSame(['bild'], array_column($this->changesOn(self::KURS), 'field'));
+
+        self::assertSame([[$link['id']], 303], [$links(), $this->request('GET', $path)['status']], 'It is listed and opens while the Page has a draft.');
+        self::assertSame(200, $this->api('DELETE', 'pages/' . self::KURS . '/preview-links/' . self::text($link['id']))['status']);
+        self::assertSame([[], 404], [$links(), $this->request('GET', $path)['status']], 'Ended, it is over for whoever has it.');
+    }
+
+    public function testAnAutosaveStillOnItsWayExcusesWhatItWroteAndNothingElse(): void
+    {
+        $this->autosave(0, ['title' => 'Konzert']);
+        $tab = $this->seen();
+        $onItsWay = [['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Konzert am Freitag']];
+        $this->ok('PUT', self::DRAFT, $tab + ['changes' => $onItsWay]);
+        // Before its answer is back, the person corrects the photo's description in another tab.
+        $this->ok('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['page' => self::BROT, 'field' => 'alt', 'after' => 'Die letzte Korrektur']]]);
+
+        $next = [...$onItsWay, ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Aus dem alten Tab']];
+        self::assertSame([409, 'stale'], $this->refused('PUT', self::DRAFT, $tab + ['inFlight' => $onItsWay, 'changes' => $next]));
+        self::assertSame(['Konzert am Freitag', 'Die letzte Korrektur'], $this->held());
+
+        $this->ok('POST', 'pages/' . self::BACKSTUBE . '/change-set/discard', $this->seen(self::BACKSTUBE));
+        self::assertSame(200, $this->api('PUT', self::DRAFT, $tab + ['inFlight' => $onItsWay, 'changes' => [['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Konzert am Samstag']]])['status'], 'On top of its own save alone, it is taken.');
+    }
+
+    public function testAPressIsTakenForADayAndMakesOneThingUnderItsId(): void
+    {
+        $change = ['changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]];
+        self::assertSame(400, $this->api('POST', 'media/details', ['as' => 'abc'] + $change)['status']);
+        // An ID says when it was made. This one is of December 2024.
+        self::assertSame([409, 'pressAgain'], $this->refused('POST', 'media/details', ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y02'] + $change));
+        self::assertSame('Ein Laib Brot', $this->described());
+
+        $press = $this->press();
+        $plan = ['as' => $press, 'start' => '2090-10-12T10:00', 'end' => null];
+        $this->ok('POST', 'pages/' . self::KURS . '/offline', $plan);
+        self::assertSame(409, $this->api('POST', 'media/details', ['as' => $press] + $change)['status'], 'A plan waits under that ID.');
+        self::assertSame([[$press], 'Ein Laib Brot'], [array_column($this->rows($this->ok('GET', 'scheduled')['scheduled']), 'id'), $this->described()]);
+
+        $press = $this->press();
+        $this->ok('POST', 'media/details', ['as' => $press] + $change);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/offline', ['as' => $press] + $plan)['status'], 'A description went online under that one.');
+        self::assertCount(1, $this->rows($this->ok('GET', 'scheduled')['scheduled']));
     }
 
     /** @return array{changeSet: mixed, rev: mixed, with: object} all that a tab which opens the record now has seen of the person's draft of it */

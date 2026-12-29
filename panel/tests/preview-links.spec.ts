@@ -30,7 +30,7 @@ for (const width of [390, 1440]) {
       await expect(status(page)).toContainText("Gespeichert")
       const show = share(page).getByRole("button", { name: "Jemandem zeigen" })
       await show.click()
-      await expect(share(page)).toContainText(/Kopiert\. Wer den Link hat, liest den Entwurf ohne Anmeldung, bis \d+\. [A-Zä][a-zä]+\./)
+      await expect(share(page)).toContainText(/Kopiert\. Wer den Link hat, liest den Entwurf ohne Anmeldung, immer so, wie er gerade ist, bis \d+\. [A-Zä][a-zä]+\./)
       await expect(share(page), "Nobody else is on the team who would find it without one.").not.toContainText("ohne Link")
       const copied = () => page.evaluate(() => navigator.clipboard.readText())
       const url = new URL(await copied())

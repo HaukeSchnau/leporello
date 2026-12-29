@@ -62,7 +62,7 @@ final readonly class Scheduled
      * $end, both on the Site's wall clock. It is held to everything a Publish checks, now: what keeps
      * it from going live now comes back at once, and the draft stays a draft. Asked again after a lost answer, it says the same.
      *
-     * @param array{?string, int, array<string, int>} $seen the draft as the person saw it (EditingChangeSets)
+     * @param array{?string, int, array<string, int>, ?list<array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}>} $seen the draft as the person saw it (EditingChangeSets)
      * @return Refusal|BadTime|array{result: 'approved'|'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
      */
     public function approve(string $author, string $record, array $seen, mixed $start, mixed $end): array
@@ -76,7 +76,7 @@ final readonly class Scheduled
             if ($set === null) {
                 return ['result' => 'missing', 'id' => $record];
             }
-            if (!ChangeSet::isAsSeen($set, $seen)) {
+            if (!$this->sets->isAsSeen($set, $record, $seen)) {
                 return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
             }
             $times = $this->times($start, $end);
@@ -112,6 +112,10 @@ final readonly class Scheduled
             $this->publish->demand([$change]);
             $id = $this->publish->newId();
             $before = $this->publish->madeBefore($id);
+            if ($before !== null && $before[0]->changes != [$change]) {
+                // Another press made something else under that ID, which stays.
+                return ['result' => 'conflicted', 'id' => $id, 'conflicts' => []];
+            }
             if (isset($before[1])) {
                 return ['result' => 'already', 'id' => $id, 'seq' => $before[1]];
             }

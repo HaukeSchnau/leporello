@@ -10,6 +10,7 @@ use Leporello\Changes\ChangeWords;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
+use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Scheduled;
 use Leporello\Changes\WallClock;
@@ -72,11 +73,12 @@ final readonly class ScheduleApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $seen = PanelApi::seen($input);
+        $seen = PanelApi::seen($input, true);
         if ($seen === null) {
             return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade die Seite neu.']);
         }
         $answer = $this->scheduled->approve(PanelApi::author($account), $record, $seen, $input->start ?? null, $input->end ?? null);
+        PreviewLinks::of($this->site)->prune();
 
         return match ($answer['result']) {
             'approved' => PanelApi::json(200, $answer),

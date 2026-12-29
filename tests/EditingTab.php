@@ -18,6 +18,20 @@ trait EditingTab
     /** @var array<string, mixed> the `rev` of each further draft it was shown together with, by session and record */
     private array $seenWith = [];
 
+    /** How many presses this test made. */
+    private int $presses = 0;
+
+    /** The ID that the panel gives the set a press makes at once: a ULID of this moment, so the server takes it for a press of now. */
+    private function press(): string
+    {
+        $ulid = '';
+        for ($ms = (int) (microtime(true) * 1000), $i = 0; $i < 10; $i++, $ms = intdiv($ms, 32)) {
+            $ulid = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[$ms % 32] . $ulid;
+        }
+
+        return sprintf('cs_%s%016d', $ulid, ++$this->presses);
+    }
+
     /** $body with the set this tab last saw and the drafts it was shown with, when it carries the `rev` of one and names none. */
     private function namingItsSet(string $session, string $route, mixed $body): mixed
     {

@@ -14,6 +14,7 @@ use Leporello\Changes\History;
 use Leporello\Changes\PageDeletion;
 use Leporello\Changes\PageOffline;
 use Leporello\Changes\PageOrder;
+use Leporello\Changes\PressAgain;
 use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
@@ -142,6 +143,8 @@ final readonly class PanelApi
             [$status, $body, $headers] = $this->route($request, substr($request->path, strlen(self::PREFIX)));
         } catch (NotYours) {
             [$status, $body, $headers] = $this->notYours();
+        } catch (PressAgain) {
+            [$status, $body, $headers] = self::pressAgain();
         }
 
         return [$status, $body, $headers + $this->cors($request)];
@@ -1192,15 +1195,7 @@ final readonly class PanelApi
      */
     private function previewLinks(Account $account, string $page): array
     {
-        return self::json(200, ['links' => array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($page, ...$this->partsOf($account, $page))), 'team' => $this->team($account, $page)]);
-    }
-
-    /** @return list<string> the drafts that make up the editor's draft of the Page, by their IDs */
-    private function partsOf(Account $account, string $page): array
-    {
-        $set = $this->editingSets()->of(self::author($account), $page);
-
-        return $set === null ? [] : [$set->id, ...array_map(strval(...), array_keys($set->with))];
+        return self::json(200, ['links' => array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($page, self::author($account))), 'team' => $this->team($account, $page)]);
     }
 
     /** @return list<string> the names of everyone else who can log in and may change the Page, so sees its drafts on the start page */
@@ -1232,7 +1227,7 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} the links that remain */
     private function revokePreviewLink(Account $account, string $page, string $id): array
     {
-        if (!PreviewLinks::of($this->site)->revoke($id, $page, ...$this->partsOf($account, $page))) {
+        if (!PreviewLinks::of($this->site)->revoke($id, $page, self::author($account))) {
             return self::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']);
         }
 
@@ -1888,12 +1883,13 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $seen = self::seen($input);
+        $seen = self::seen($input, true);
         if ($seen === null) {
             return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $answer = $sets->discard(self::author($account), $page, $seen);
+        PreviewLinks::of($this->site)->prune();
 
         return $answer['result'] === 'discarded'
             ? self::json(200, $answer)
@@ -1967,10 +1963,17 @@ final readonly class PanelApi
      * the `rev` of each further draft it was shown together with, by ID. Without a draft, `changeSet` is null or left
      * out and `rev` is 0. A request without `with` saw no further draft.
      *
-     * @return ?array{?string, int, array<string, int>} null when the request does not say
+     * A request that takes the draft out of the person's hands says in `changes` what the form holds, as an autosave
+     * lists it ($holds). That counts in place of `with`.
+     *
+     * @return ?array{?string, int, array<string, int>, ?list<array{page: ?string, field: string, lang: ?string, before: mixed, after: mixed}>} null when the request does not say
      */
-    public static function seen(\stdClass $input): ?array
+    public static function seen(\stdClass $input, bool $holds = false): ?array
     {
+        $held = $holds && property_exists($input, 'changes') ? self::edits($input->changes, 'changes') : null;
+        if (is_string($held)) {
+            return null;
+        }
         [$id, $rev, $with] = [$input->changeSet ?? null, $input->rev ?? null, $input->with ?? new \stdClass()];
         if (!is_int($rev) || $rev < 0 || !($id === null ? $rev === 0 : is_string($id) && Ids::isChangeSet($id)) || !$with instanceof \stdClass) {
             return null;
@@ -1983,7 +1986,7 @@ final readonly class PanelApi
             $revs[(string) $part] = $at;
         }
 
-        return [$id, $rev, $revs];
+        return [$id, $rev, $revs, $held];
     }
 
     /**
@@ -2023,7 +2026,7 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $seen = self::seen($input);
+        $seen = self::seen($input, true);
         if ($seen === null) {
             return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade die Seite neu.']);
         }
@@ -2038,6 +2041,8 @@ final readonly class PanelApi
             $this->bring(self::author($account), $set->toJson());
         }
         $answer = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->write(fn (): Together|array => $sets->toPublish(self::author($account), $page, $seen));
+        // A link to what left the person's hands is over, also for a draft they begin later.
+        PreviewLinks::of($this->site)->prune();
 
         return match ($answer['result']) {
             'stale' => $this->stale($sets, $account, $page, $seen[0], $sets->of(self::author($account), $page)),
@@ -2627,21 +2632,40 @@ final readonly class PanelApi
                 default => $this->notYours(),
             };
         }
-        $site = $this->site->actingAs($access, self::pressed($request));
+        $as = self::pressed($request);
+        if (is_array($as)) {
+            return $as;
+        }
+        $site = $this->site->actingAs($access, $as);
 
         return $then($site, new self($site), $account, $session, $id);
     }
 
     /**
      * The ID that a person's press gave the Change set this request makes, in `as` of its JSON body. The panel makes
-     * one for each press that puts something online or into the schedule at once, so the request can arrive twice.
+     * one for each press that puts something online or into the schedule at once, so the request can arrive twice. An
+     * ID holds the time it was made at, and one that is more than a day from now is of no press that still counts:
+     * the log is searched no further back, and may reach no further.
+     *
+     * @return string|array{int, string, array<string, string>}|null the ID, none, or the answer to one that can't be taken
      */
-    private static function pressed(Request $request): ?string
+    private static function pressed(Request $request): string|array|null
     {
         $input = $request->method === 'GET' || !str_starts_with((string) $request->body, '{') ? null : json_decode((string) $request->body);
-        $as = $input instanceof \stdClass ? $input->as ?? null : null;
+        if (!$input instanceof \stdClass || !property_exists($input, 'as')) {
+            return null;
+        }
+        if (!is_string($input->as) || preg_match('/\Acs_' . Ids::ULID . '\z/', $input->as) !== 1) {
+            return self::json(400, ['error' => 'as ist die ID, die ein Klick seiner Änderung gibt: cs_ und eine ULID.']);
+        }
 
-        return is_string($as) && preg_match('/\Acs_' . Ids::ULID . '\z/', $as) === 1 ? $as : null;
+        return abs(Ids::madeAt($input->as) - TestHooks::time()) > 86400 ? self::pressAgain() : $input->as;
+    }
+
+    /** @return array{int, string, array<string, string>} the answer to a press that nothing can tell from a new one any more */
+    private static function pressAgain(): array
+    {
+        return self::json(409, ['error' => 'Das hat zu lange gedauert. Drück bitte noch einmal.', 'code' => 'pressAgain']);
     }
 
     /** @return array{int, string, array<string, string>} the answer to someone who may not change that, with who may */

@@ -1120,7 +1120,8 @@ export const make = (options: {
       .map((copy) => sortOut(loaded, online, live, copy))
     const copies = sorted.flatMap(({ copy }) => copy ?? [])
     const gone = [...fromSet, ...sorted.flatMap((one) => one.gone), ...keysOf(loaded.page).filter((key) => key.endsWith(GONE)).flatMap(readGone)]
-    const own = copies.findLast((copy) => !copy.offered && copy.changeSet === live.changeSet && copy.rev === live.rev)
+    // It goes back unasked on the set it was made on, and only where each place still holds what stood there then: the person may have written about the same photo in another tab since.
+    const own = copies.findLast((copy) => !copy.offered && copy.changeSet === live.changeSet && copy.rev === live.rev && Draft.standsAsTyped(live, copy))
     const held = own === undefined ? live : Draft.restored(live, own)
     const restored = held !== live
     const offered = copies.filter((copy) => copy !== own && Draft.differences(held, Draft.restored(held, copy)).length > 0)
@@ -1392,6 +1393,11 @@ export const make = (options: {
     const result = await track(before.page, send(before.page, request, false))
     if (Result.isSuccess(result)) {
       apply(before.page, number, result.success, request)
+      // The Page shows a file now that the person has an unfinished word about from elsewhere: it goes on the form before anything else happens.
+      if (current()?.page === before.page && Draft.heardOf(before.draft, result.success.changeSet, request)) {
+        await open(before.page, "Zu einem Foto oder Dokument dieser Seite hast du schon etwas geschrieben, das noch nicht online ist. Du siehst es jetzt hier.")
+        return null
+      }
       say("saved")
       return null
     }
@@ -1654,7 +1660,7 @@ export const make = (options: {
     if (target?.kind === "unsaved") return registry.set(noticeAtom, `Noch nicht veröffentlicht. ${target.why} Online ist alles so, wie es war.`)
     if (target?.kind !== "editing") return
     const here = look()
-    const result = await putOnline(Api.publish({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
+    const result = await putOnline(Api.publish({ csrf, page: target.page, held: Draft.held(target.draft) }))
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
       gone(here(), null, target.page)
       return deleted(target.page, titleOf(target), null)
@@ -1770,7 +1776,7 @@ export const make = (options: {
     const moved = "Jemand hat inzwischen Felder deines Entwurfs geändert. Entscheide zuerst, welche Fassung gilt."
     if (target.kind === "moved") return moved
     const here = look()
-    const result = await putOnline(Api.schedulePublish({ csrf, page: target.page, seen: Draft.seen(target.draft), start, end }))
+    const result = await putOnline(Api.schedulePublish({ csrf, page: target.page, held: Draft.held(target.draft), start, end }))
     if (Result.isSuccess(result)) {
       options.onPublished()
       const notice = "Geplant. Deine Änderungen gehen von selbst online."
@@ -2235,7 +2241,7 @@ export const make = (options: {
     const { changeSet: id, rev } = target.draft
     const unsaved = Draft.unsaved(target.draft)
     if (id !== null) {
-      const result = await run(Api.discardDraft({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
+      const result = await run(Api.discardDraft({ csrf, page: target.page, held: Draft.held(target.draft) }))
       if (Result.isFailure(result)) {
         if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
         if (result.failure._tag === "Api.Stale") return reloadAfterStale(target.page, result.failure.takenBy, result.failure.changeSet)

@@ -236,15 +236,21 @@ final readonly class Publish
      * no press named, or one that arrives the first time.
      *
      * @return ?array{ChangeSet, ?int}
+     * @throws PressAgain when the log was pruned up to the time of the press, so it can't say
      */
     public function madeBefore(string $id): ?array
     {
         if ($id !== $this->as) {
             return null;
         }
-        // An ID holds the time of the device that made it, so nothing went live under it long before that.
-        $seq = $this->log->seqOf($id, gmdate('Y-m-d\TH:i:s\Z', min(Ids::madeAt($id), TestHooks::time()) - 86400));
+        // An ID holds the time of the press, give or take a day (PanelApi), so nothing went live under it before that.
+        $since = gmdate('Y-m-d\TH:i:s\Z', Ids::madeAt($id) - 86400);
+        $seq = $this->log->seqOf($id, $since);
         $set = $seq === null ? $this->pending->get($id) : $this->log->changeSet($seq);
+        $oldest = $this->log->oldest();
+        if ($set === null && $oldest > 1 && $this->log->changeSet($oldest)?->appliedAt > $since) {
+            throw new PressAgain("The log no longer reaches back to the press $id.");
+        }
 
         return $set === null ? null : [$set, $seq];
     }
@@ -260,12 +266,12 @@ final readonly class Publish
     {
         $this->demand($what->set->changes);
         $before = $this->madeBefore($what->set->id);
-        if (isset($before[1])) {
-            // The press arrived before: it is that entry, whatever happened to it since.
-            return ['result' => 'already', 'id' => $what->set->id, 'seq' => $before[1]];
-        }
-        if ($before !== null && $before[0]->author !== $what->set->author) {
+        if ($before !== null && $before[0]->author !== $what->set->author && $before[1] === null) {
             throw new NotYours("The Change set {$what->set->id} is not {$what->set->author}'s to make.");
+        }
+        if ($before !== null) {
+            // The press arrived before: it is that entry, whatever happened to it since. Another press made something else under that ID, which stays.
+            return isset($before[1]) && $before[0]->changes == $what->set->changes ? ['result' => 'already', 'id' => $what->set->id, 'seq' => $before[1]] : ['result' => 'conflicted', 'id' => $what->set->id, 'conflicts' => []];
         }
         $this->pending->publishes($what->set, $what->was, $what->put, $what->drop);
         try {

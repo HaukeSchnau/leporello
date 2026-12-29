@@ -63,6 +63,25 @@ describe("Draft", () => {
     expect(Draft.seen(Draft.saved(draft, { id: SET, rev: 3, changes: [] }))).toEqual({ changeSet: SET, rev: 3, with: {} })
   })
 
+  it("holds for a press what the form shows, and notices a word about a photo that an answer brings", () => {
+    const photo = "md_01JFQB00000000000000000000"
+    const words = Draft.otherKey(photo, "alt")
+    const other = "md_01JFQC00000000000000000000"
+    // The Page showed another photo. The person picks the first one again, which they have begun to describe elsewhere.
+    const opened = Draft.make({ keys: ["title", "bild", words], live: { title: "Brotbackkurs", bild: photo, [words]: "Ein Laib Brot" }, changeSet: { id: SET, rev: 1, changes: [{ field: "bild", before: photo, after: other }] } })
+    const draft = Draft.settle(Draft.edit(opened, "bild", photo))
+    const sent = Draft.request(draft, valid)
+    const answer = { id: "cs_01JFQC0PH0T0000000000000000", rev: 1, changes: [{ page: photo, field: "alt", before: "Ein Laib Brot", after: "Noch nicht fertig" }] }
+
+    expect(sent).not.toBeNull()
+    if (sent === null) return
+    expect(Draft.heardOf(draft, answer, sent)).toBe(true)
+    const heard = Draft.saved(draft, answer, sent)
+    expect(heard.values[words]).toBe("Ein Laib Brot")
+    expect(Draft.held(heard).changes.filter((change) => change.page === photo)).toEqual([])
+    expect(Draft.heardOf(Draft.make({ keys: ["title", "bild", words], live: { title: "Brotbackkurs", bild: photo, [words]: "Ein Laib Brot" }, changeSet: answer }), answer, { ...sent, changes: [] })).toBe(false)
+  })
+
   it("sends every Field change with the set and rev it last saw, and nothing once saved", () => {
     const draft = Draft.edit(fresh(), "raum", "Backstube")
     expect(Draft.request(draft, valid)).toEqual({ changeSet: null, rev: 0, with: {}, changes: [{ field: "raum", before: null, after: "Backstube" }] })

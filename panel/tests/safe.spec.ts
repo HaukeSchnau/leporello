@@ -240,5 +240,34 @@ for (const width of [1440, 390]) {
       await publish(page)
       expect(await visitor(), "Pressed again with all of it in view, all of it goes.").toContain("Noch nicht fertig")
     })
+
+    test("choosing a photo again that got a description elsewhere meanwhile puts that description on the form", async ({ page, site }) => {
+      const form = page.getByRole("region", { name: "Formular" })
+      const description = form.getByRole("textbox", { name: /^Beschreibung/ })
+      const image = form.getByRole("group", { name: "Bild (Pflichtfeld)" })
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      await form.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Herbstfest")
+      await image.locator('input[type="file"]').setInputFiles(await site.photo("Schulhof.jpg", 900, 600))
+      await expect(image).toContainText("Schulhof")
+      await expect(status(page)).toContainText("Gespeichert")
+      // In the same tab, on the other Page that shows the first photo, the person begins a description of it.
+      await page.goto(`${site.url}/panel/#/seiten/pg_01JFQ9ABSCHN1TTE0000000000`)
+      await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 1:/ }).click()
+      await page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: /^Beschreibung/ }).fill("Arbeitsfassung der Fotogruppe")
+      await expect(status(page)).toContainText("Gespeichert")
+      await page.goto(`${site.url}/panel/#/seiten/${KURS}`)
+      await expect(image).toContainText("Schulhof")
+
+      await image.getByRole("button", { name: "Aus den Fotos wählen" }).click()
+      await image.getByRole("radio", { name: "Ein Laib Brot" }).click()
+
+      await expect(page.getByText("Zu einem Foto oder Dokument dieser Seite hast du schon etwas geschrieben, das noch nicht online ist.")).toBeVisible()
+      await expect(description, "The form shows what would go online with it.").toHaveValue("Arbeitsfassung der Fotogruppe")
+      await shot(page, "foto-mit-entwurf", width)
+      expect(await (await page.request.get(`${site.url}/backstube/`)).text()).not.toContain("Arbeitsfassung der Fotogruppe")
+      await publish(page)
+      expect(await (await page.request.get(`${site.url}/backstube/`)).text()).toContain("Arbeitsfassung der Fotogruppe")
+    })
   })
 }

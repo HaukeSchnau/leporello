@@ -562,6 +562,42 @@ export const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
 /** All the draft last saw of the server's, as every request that builds on it names it. */
 export const seen = ({ changeSet, rev, with: others }: Draft): Pick<Request, "changeSet" | "rev" | "with"> => ({ changeSet, rev, with: others })
 
+/**
+ * What the form holds, for a press that takes the draft out of the person's hands: publishing, planning, discarding.
+ * The server puts nothing online that is not in this list, whatever the draft has heard of since it was read.
+ */
+export const held = (draft: Draft): Pick<Request, "changeSet" | "rev" | "changes"> => {
+  const shown = changesOf(draft)
+  // What the server's set says about a file stays in the list with the value the draft has for it, also where an update took away the Field that showed the file.
+  const besides = Object.keys(draft.saved)
+    .filter((key) => isFileField(key) && !equal(draft.values[key], draft.before[key]) && !shown.some((change) => keyOf(change) === key))
+    .map((key) => ({ ...target(key), before: draft.before[key], after: draft.values[key] }))
+  return { changeSet: draft.changeSet, rev: draft.rev, changes: [...shown, ...besides] }
+}
+
+/**
+ * Whether the server's set says something about a file that the draft neither sent nor knew: the person wrote it
+ * elsewhere, about a photo this Page has only now come to show. The form has to show it before anything goes on.
+ */
+export const heardOf = (draft: Draft, changeSet: ChangeSet | null, sent: Request): boolean =>
+  (changeSet?.changes ?? []).some((change) => {
+    const key = keyOf(change)
+    const knew = key in draft.saved ? draft.saved[key] : draft.kept.find((kept) => keyOf(kept) === key)?.after
+    return change.page !== undefined && !sent.changes.some((own) => keyOf(own) === key) && !equal(knew, change.after)
+  })
+
+/**
+ * Whether the server's set says at each place of `unsaved` what it said there when the person typed. Then their words
+ * go back without a question. Where it says something else by now, such as what they saved in another tab since, both
+ * are offered. What is online at a place is another matter: that moved is a conflict, which the draft shows.
+ */
+export const standsAsTyped = (opened: Draft, unsaved: Unsaved): boolean =>
+  Object.keys(unsaved.values).every((key) => {
+    const kept = opened.kept.find((change) => keyOf(change) === key)
+    const [says, said] = [key in opened.saved || kept !== undefined, key in unsaved.saved]
+    return says === said && (!says || same(key, unsaved.saved[key], key in opened.saved ? opened.saved[key] : kept?.after))
+  })
+
 const NEVER = Symbol("never held")
 
 /**
