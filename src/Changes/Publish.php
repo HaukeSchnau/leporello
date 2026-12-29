@@ -69,8 +69,9 @@ final readonly class Publish
      * @param ?\Closure(\Closure(): void): void $later runs the build of the search index, for a caller that answers first
      * @param ?Access $access what the person it publishes for may change, null when it publishes for nobody who is there
      * @param ?\Closure(string): ?Access $accessOf what the person behind an author may change now, null for what no person did
+     * @param ?string $as the ID that a person's press gave the set it makes (newId())
      */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null, private ?\Closure $accessOf = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null, private ?\Closure $accessOf = null, private ?string $as = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -119,7 +120,7 @@ final readonly class Publish
      */
     public static function of(SiteFiles $site, Site $schema, ?\Closure $later = null): self
     {
-        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access, accessOf: static fn (string $author): ?Access => Access::behind($site, $author));
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access, accessOf: static fn (string $author): ?Access => Access::behind($site, $author), as: $site->as);
     }
 
     /** For a caller that only asks, such as lost(): it creates no folder, so it works on Content nobody may write to. */
@@ -214,10 +215,41 @@ final readonly class Publish
     public function now(array $changes, string $author): array
     {
         return $this->hold(function () use ($changes, $author): array {
-            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
+            $set = ChangeSet::editing($this->newId(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
 
             return $this->onTheSpot(new Together($set), mayWait: false);
         });
+    }
+
+    /**
+     * The ID for the Change set that a person's press makes on the spot. The panel names it when the person presses,
+     * so the same request, arriving again however late, makes the same set, which madeBefore() then finds.
+     */
+    public function newId(): string
+    {
+        return $this->as ?? Ids::newChangeSet();
+    }
+
+    /**
+     * What the press that named the set $id made when it arrived before, under the Site lock: the set as it waits, or as
+     * it is in the log with its seq. Null for an ID no press named, or one that arrives the first time.
+     *
+     * @return ?array{ChangeSet, ?int}
+     * @throws NotYours when the set is not $author's
+     */
+    public function madeBefore(string $id, string $author): ?array
+    {
+        if ($id !== $this->as) {
+            return null;
+        }
+        // An ID holds the time of the device that made it, so nothing went live under it long before that.
+        $seq = $this->log->seqOf($id, gmdate('Y-m-d\TH:i:s\Z', min(Ids::madeAt($id), TestHooks::time()) - 86400));
+        $set = $seq === null ? $this->pending->get($id) : $this->log->changeSet($seq);
+        if ($set !== null && $set->author !== $author) {
+            throw new NotYours("The Change set $id is not $author's.");
+        }
+
+        return $set === null ? null : [$set, $seq];
     }
 
     /**
@@ -230,6 +262,11 @@ final readonly class Publish
     private function onTheSpot(Together $what, bool $mayWait = true, bool $checkOnly = false): array
     {
         $this->demand($what->set->changes);
+        $before = $this->madeBefore($what->set->id, $what->set->author);
+        if (isset($before[1])) {
+            // The press arrived before: it is that entry, whatever happened to it since.
+            return ['result' => 'already', 'id' => $what->set->id, 'seq' => $before[1]];
+        }
         $this->pending->publishes($what->set, $what->was, $what->put, $what->drop);
         try {
             $answer = $this->locked($what->set->id, checkOnly: $checkOnly);

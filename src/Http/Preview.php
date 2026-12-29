@@ -68,9 +68,9 @@ final readonly class Preview
         $live = UrlState::pagesIn($site->content, $schema->translationLanguages());
         $publish = Publish::of($site, $schema);
         // With what its author wrote about the files the Page shows, as it goes online.
-        $set = (new EditingChangeSets($site->content, $schema, $publish))->of($set->author, (string) $set->record()) ?? $set;
+        $page = $link->record ?? $set->record();
+        $set = (new EditingChangeSets($site->content, $schema, $publish))->of($set->author, (string) $page) ?? $set;
         $tree = UrlTree::of($site, $publish->previewAll($live, $set->changes), array_map(static fn (FieldChange $change): string => $change->page, $set->changes));
-        $page = $set->record();
 
         return new self($link, new Renderer($site, $tree, $publish->media()->library($set->changes)), $page === null ? null : $tree->href($page, $schema->sourceLanguage()));
     }

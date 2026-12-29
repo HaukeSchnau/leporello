@@ -283,7 +283,7 @@ final readonly class Reverts
             }
         }
 
-        $revert = ChangeSet::revertOf($live, Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now());
+        $revert = ChangeSet::revertOf($live, $this->publish->newId(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now());
 
         return $revert->withChanges($this->past($revert));
     }

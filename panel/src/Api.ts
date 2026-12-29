@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
+import { FieldPath } from "./FieldPath.ts"
 import { Kind } from "./Kind.ts"
 import { Reasons } from "./Reasons.ts"
 
@@ -26,6 +27,8 @@ const ChangeSet = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   rev: Schema.Number,
+  /** The `rev` of each further draft it is shown together with, by that draft's ID: those of the files a Page shows. */
+  with: Schema.Record(Schema.String, Schema.Number),
   /** Whole days since the editor last saved it. */
   days: Schema.NullOr(Schema.Number),
   changes: Schema.Array(Change),
@@ -570,7 +573,7 @@ export const createPage = (options: { readonly csrf: string; readonly template: 
  * the Change set that did it, for "Rückgängig", or null when the Pages had that order already.
  */
 export const orderPages = (options: { readonly csrf: string; readonly under: string | null; readonly pages: ReadonlyArray<string> }) =>
-  send("POST", "pages/order", { csrf: options.csrf, body: { under: options.under, pages: options.pages } }).pipe(
+  send("POST", "pages/order", { csrf: options.csrf, body: { ...press(), under: options.under, pages: options.pages } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "unchanged"]), id: Schema.optionalKey(Schema.String) }))),
     Effect.map((answer) => answer.id ?? null),
   )
@@ -750,7 +753,7 @@ const PlanChanged = Schema.Struct({ code: Schema.Literal("planChanged"), plan: P
 
 /** Deletes the files of a plan. When it is no longer what the person saw, nothing goes and the answer is the new plan. */
 export const deleteFiles = (options: { readonly csrf: string; readonly files: ReadonlyArray<string>; readonly agreed: string }) =>
-  send("POST", "media/deletion", { csrf: options.csrf, body: { files: options.files, agreed: options.agreed } }).pipe(
+  send("POST", "media/deletion", { csrf: options.csrf, body: { ...press(), files: options.files, agreed: options.agreed } }).pipe(
     Effect.flatMap((answer): Effect.Effect<{ readonly plan: Plan } | { readonly id: string }, Unauthorized | Stale | Conflicted | Invalid | Refused> =>
       answer.status === 409 && Schema.is(PlanChanged)(answer.body)
         ? Effect.succeed({ plan: answer.body.plan })
@@ -768,7 +771,7 @@ export interface Detail {
 
 /** Puts what several files say about themselves online together. The answer is the ID of the Change set. */
 export const describeFiles = (options: { readonly csrf: string; readonly changes: ReadonlyArray<Detail> }) =>
-  send("POST", "media/details", { csrf: options.csrf, body: { changes: options.changes } }).pipe(Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))), Effect.map(({ id }) => id))
+  send("POST", "media/details", { csrf: options.csrf, body: { ...press(), changes: options.changes } }).pipe(Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))), Effect.map(({ id }) => id))
 
 const Check = Schema.Struct({
   /** null when the check could not tell. */
@@ -940,7 +943,13 @@ export const save = (options: {
 const Published = Schema.Struct({ result: Schema.Literals(["live", "already"]), id: Schema.String })
 
 /** The editing Change set as the panel last saw it. The server takes any other for another tab's. */
-type Seen = Pick<Draft.Request, "changeSet" | "rev">
+type Seen = Pick<Draft.Request, "changeSet" | "rev" | "with">
+
+/**
+ * The ID of the Change set that a press makes at once, which the request names (`as`). The server makes the set under it,
+ * so the same request is the same press however often and however late it arrives, and is told what became of it.
+ */
+const press = (): { readonly as: string } => ({ as: `cs_${FieldPath.ulid()}` })
 
 /** Publishes the editing Change set, and answers the ID it went live with. */
 export const publish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen }) =>
@@ -951,21 +960,21 @@ export const publish = (options: { readonly csrf: string; readonly page: string;
 
 /** Takes a Page off the Website at once. The answer is the ID that went live with, or null when it was offline already. */
 export const takeOffline = (options: { readonly csrf: string; readonly page: string }) =>
-  send("POST", `pages/${options.page}/offline`, { csrf: options.csrf, body: {} }).pipe(
+  send("POST", `pages/${options.page}/offline`, { csrf: options.csrf, body: press() }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "unchanged"]), id: Schema.optionalKey(Schema.String) }))),
     Effect.map((answer) => answer.id ?? null),
   )
 
 /** Deletes a Page at once, with the files named. The answer is the ID of the person's draft that went with it, or null when there was none. */
 export const deletePage = (options: { readonly csrf: string; readonly page: string; readonly files: ReadonlyArray<string> }) =>
-  send("POST", `pages/${options.page}/delete`, { csrf: options.csrf, body: { files: options.files } }).pipe(
+  send("POST", `pages/${options.page}/delete`, { csrf: options.csrf, body: { ...press(), files: options.files } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("live"), draft: Schema.optionalKey(Schema.String) }))),
     Effect.map((answer) => answer.draft ?? null),
   )
 
 /** Has a Page go off the Website at `start`, and back at `end`, on the Site's wall clock. The person's draft of it stays as it is. */
 export const takeOfflineLater = (options: { readonly csrf: string; readonly page: string; readonly start: string | null; readonly end: string | null }) =>
-  send("POST", `pages/${options.page}/offline`, { csrf: options.csrf, body: { start: options.start, end: options.end } }).pipe(
+  send("POST", `pages/${options.page}/offline`, { csrf: options.csrf, body: { ...press(), start: options.start, end: options.end } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["approved", "unchanged"]) }))),
     Effect.asVoid,
   )
@@ -1022,7 +1031,7 @@ export const revert = (options: {
 }) =>
   send("POST", `${at(options.page)}/revert`, {
     csrf: options.csrf,
-    body: { id: options.id, ...(options.alone === true ? { alone: true } : {}), ...(options.answer === undefined ? {} : options.answer) },
+    body: { ...press(), id: options.id, ...(options.alone === true ? { alone: true } : {}), ...(options.answer === undefined ? {} : options.answer) },
   }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "already", "nothing"]) }))),
     Effect.asVoid,
@@ -1337,7 +1346,7 @@ export const erase = (options: { readonly csrf: string; readonly record: string 
 
 /** Brings a deleted Page or file back: as it was, or in a way the server offered. `below` brings those below a Page too, or the files deleted together with one. */
 export const bringBack = (options: { readonly csrf: string; readonly record: string; readonly way?: Offer["way"]; readonly below?: boolean }) =>
-  send("POST", `trash/${options.record}`, { csrf: options.csrf, body: { ...(options.way === undefined ? {} : { way: options.way }), below: options.below ?? false } }).pipe(
+  send("POST", `trash/${options.record}`, { csrf: options.csrf, body: { ...press(), ...(options.way === undefined ? {} : { way: options.way }), below: options.below ?? false } }).pipe(
     Effect.flatMap((answer) =>
       answer.status === 409 && Schema.is(Cannot)(answer.body) ? Effect.succeed<BroughtBack>({ result: "cannot", ...answer.body }) : decode(Back)(answer).pipe(Effect.map((back): BroughtBack => back)),
     ),

@@ -54,13 +54,22 @@ describe("Draft", () => {
     expect(Draft.request(draft, valid)).toBeNull()
   })
 
+  it("names every draft the server showed it together, each at its rev", () => {
+    const changeSet = { id: SET, rev: 2, with: { cs_01JFQC0PH0T0000000000000000: 5 }, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] }
+    const draft = Draft.make({ keys: ["title"], live: { title: "Brotbackkurs" }, changeSet })
+
+    expect(Draft.seen(draft)).toEqual({ changeSet: SET, rev: 2, with: { cs_01JFQC0PH0T0000000000000000: 5 } })
+    expect(Draft.request(Draft.edit(draft, "title", "Kurs"), valid)?.with).toEqual({ cs_01JFQC0PH0T0000000000000000: 5 })
+    expect(Draft.seen(Draft.saved(draft, { id: SET, rev: 3, changes: [] }))).toEqual({ changeSet: SET, rev: 3, with: {} })
+  })
+
   it("sends every Field change with the set and rev it last saw, and nothing once saved", () => {
     const draft = Draft.edit(fresh(), "raum", "Backstube")
-    expect(Draft.request(draft, valid)).toEqual({ changeSet: null, rev: 0, changes: [{ field: "raum", before: null, after: "Backstube" }] })
+    expect(Draft.request(draft, valid)).toEqual({ changeSet: null, rev: 0, with: {}, changes: [{ field: "raum", before: null, after: "Backstube" }] })
 
     const saved = Draft.saved(draft, { id: SET, rev: 1, changes: [{ field: "raum", before: null, after: "Backstube" }] })
     expect(Draft.request(saved, valid)).toBeNull()
-    expect(Draft.request(Draft.undo(saved), valid)).toEqual({ changeSet: SET, rev: 1, changes: [] })
+    expect(Draft.request(Draft.undo(saved), valid)).toEqual({ changeSet: SET, rev: 1, with: {}, changes: [] })
   })
 
   it("never sends a value its schema rejects, but keeps the last one the server saved", () => {
@@ -126,6 +135,7 @@ describe("Draft", () => {
     expect(Draft.request(Draft.edit(draft, "raum", "Backstube"), valid)).toEqual({
       changeSet: SET,
       rev: 3,
+      with: {},
       changes: [
         { field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" },
         { field: "raum", before: null, after: "Backstube" },

@@ -113,7 +113,7 @@ final readonly class ProposalApi
             ['POST', 'reject', 2] => $this->reject($request, $id, $by),
             ['POST', 'resolve', 2] => $this->resolve($request, $id),
             ['POST', 'preview-links', 2] => $this->createLink($found[0], $by),
-            ['DELETE', 'preview-links', 3] => PreviewLinks::of($this->site)->revoke($id, $parts[2])
+            ['DELETE', 'preview-links', 3] => PreviewLinks::of($this->site)->revoke($parts[2], null, $id)
                 ? $this->links($found[0])
                 : PanelApi::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']),
             default => PanelApi::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
@@ -209,7 +209,7 @@ final readonly class ProposalApi
     /** @return Answer */
     private function links(ChangeSet $set): array
     {
-        return PanelApi::json(200, ['links' => array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id))]);
+        return PanelApi::json(200, ['links' => array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to(null, $set->id))]);
     }
 
     /** @return Answer the token is in this answer and nowhere else */

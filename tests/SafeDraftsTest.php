@@ -39,6 +39,9 @@ final class SafeDraftsTest extends TestCase
     /** The draft a request that is sent twice names. */
     private string $id = '';
 
+    /** Anna, as a Change set names its author. */
+    private ?string $author = null;
+
     protected function setUp(): void
     {
         $this->setUpWebspace();
@@ -409,14 +412,16 @@ final class SafeDraftsTest extends TestCase
 
         $this->ok('PUT', self::DRAFT, ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Kurs am Hafen'], ['page' => self::BROT, 'field' => 'alt', 'after' => 'Ein dunkler Laib']]]);
         $this->id = $this->draft();
-        $drop = fn (): array => $this->ok('POST', self::DRAFT . '/discard', ['changeSet' => $this->id, 'rev' => 1]);
+        $seen = $this->seen();
+        $drop = fn (): array => $this->ok('POST', self::DRAFT . '/discard', $seen);
         self::assertSame($drop(), $drop());
         $restore = fn (): array => $this->ok('POST', self::DRAFT . '/restore', ['id' => $this->id]);
         self::assertSame($restore(), $restore());
 
-        $plan = fn (): array => $this->ok('POST', self::DRAFT . '/schedule', ['changeSet' => $this->id, 'rev' => 2, 'start' => '2090-12-20T10:00', 'end' => null]);
+        $seen = $this->seen();
+        $plan = fn (): array => $this->ok('POST', self::DRAFT . '/schedule', $seen + ['start' => '2090-12-20T10:00', 'end' => null]);
         self::assertSame($plan(), $plan());
-        self::assertSame(404, $this->api('POST', self::DRAFT . '/schedule', ['changeSet' => $this->id, 'rev' => 2, 'start' => '2090-11-11T12:00', 'end' => null])['status'], 'Another time is another question, and there is no draft to ask it of.');
+        self::assertSame(404, $this->api('POST', self::DRAFT . '/schedule', $seen + ['start' => '2090-11-11T12:00', 'end' => null])['status'], 'Another time is another question, and there is no draft to ask it of.');
         self::assertSame(['2090-12-20T10:00'], array_column($this->rows($this->ok('GET', 'scheduled')['scheduled']), 'start'));
         $back = fn (): array => $this->ok('POST', "scheduled/$this->id/draft");
         self::assertSame($back(), $back());
@@ -424,23 +429,40 @@ final class SafeDraftsTest extends TestCase
         self::assertCount(2, $this->pendingFiles(), 'Each record has its draft again.');
     }
 
-    public function testDescribingPhotosAgainIsToldTheEntryItWasWhateverHappenedSince(): void
+    public function testAPressThatArrivesAgainIsToldWhatItMadeWhateverHappenedSince(): void
     {
-        $change = ['changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]];
+        // The panel names the set a press makes, so the request is the same one however late it arrives.
+        $change = ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y02', 'changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]];
         $first = $this->ok('POST', 'media/details', $change);
+        self::assertSame($change['as'], $first['id']);
         $this->asBen(fn (): array => $this->ok('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'credit', 'before' => null, 'after' => 'Ben Otto']]]));
 
         $again = $this->ok('POST', 'media/details', $change);
 
         self::assertSame(['already', $first['id']], [$again['result'], $again['id']], 'Not the colleague\'s entry, which is the last on the photo.');
-        $this->ok('POST', 'media/' . self::BROT . '/revert', ['id' => $again['id']]);
+        $this->asBen(fn (): array => $this->ok('POST', 'media/' . self::BROT . '/revert', ['id' => $first['id']]));
+        self::assertSame('already', $this->ok('POST', 'media/details', $change)['result']);
         $fields = self::decode($this->read('media/' . self::BROT . '/media.json'))['fields'];
         self::assertIsArray($fields);
-        self::assertSame(['Ein Laib Brot', 'Ben Otto'], [$fields['alt'], $fields['credit']]);
+        self::assertSame(['Ein Laib Brot', 'Ben Otto'], [$fields['alt'], $fields['credit']], 'What a colleague undid since stays undone.');
         self::assertNull($this->logEntry(4), 'It went online once.');
 
-        $this->asBen(fn (): array => $this->ok('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]]));
-        self::assertSame($first['id'], $this->ok('POST', 'media/details', $change)['id'], 'Whoever wrote the same later is someone else.');
+        self::assertSame([403, 'Ein Laib Brot'], [$this->asBen(fn (): int => $this->api('POST', 'media/details', $change)['status']), $this->described()], 'Nobody else makes a set under that ID.');
+        self::assertSame('live', $this->ok('POST', 'media/details', ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y03'] + $change)['result'], 'Another press is another set.');
+    }
+
+    public function testAPlanToGoOfflineThatArrivesAgainIsThePlanThatWaitsAlsoOnceAColleagueMovedIt(): void
+    {
+        $plan = ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y04', 'start' => '2090-10-12T10:00', 'end' => null];
+        $id = self::text($this->ok('POST', 'pages/' . self::KURS . '/offline', $plan)['id']);
+        $this->asBen(fn (): array => $this->ok('PUT', "scheduled/$id", ['before' => ['start' => '2090-10-12T10:00', 'end' => null], 'start' => '2090-11-12T10:00', 'end' => null]));
+
+        self::assertSame(['result' => 'approved', 'id' => $id], $this->ok('POST', 'pages/' . self::KURS . '/offline', $plan));
+
+        self::assertSame(['2090-11-12T10:00'], array_column($this->rows($this->ok('GET', 'scheduled')['scheduled']), 'start'), 'One plan, at the time the colleague gave it.');
+        self::assertSame(0, $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2090-11-13T00:00:00Z'])[0]);
+        self::assertSame('unchanged', $this->ok('POST', 'pages/' . self::KURS . '/offline', $plan)['result'], 'And once it went as planned, nothing is left to plan.');
+        self::assertSame([], $this->rows($this->ok('GET', 'scheduled')['scheduled']));
     }
 
     public function testTakingOverAgainSaysWhatStaysWithTheColleague(): void
@@ -492,7 +514,7 @@ final class SafeDraftsTest extends TestCase
     public function testAPageThatGoesOfflineLaterTakesAlongNothingThatWaits(): void
     {
         $this->ok('PUT', self::DRAFT, ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Kurs am Deich'], ['page' => self::BROT, 'field' => 'alt', 'after' => 'Ein dunkler Laib']]]);
-        $plan = fn (): array => $this->ok('POST', 'pages/' . self::KURS . '/offline', ['start' => '2090-12-20T10:00', 'end' => null]);
+        $plan = fn (): array => $this->ok('POST', 'pages/' . self::KURS . '/offline', ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y05', 'start' => '2090-12-20T10:00', 'end' => null]);
 
         self::assertSame(422, $this->api('POST', 'pages/' . self::KURS . '/offline', ['start' => 'morgen'])['status']);
         self::assertSame($plan(), $plan());
@@ -519,26 +541,116 @@ final class SafeDraftsTest extends TestCase
         self::assertSame('rv_', substr($this->pendingFiles()[0], 0, 3));
     }
 
-    public function testADraftOfAPageFromAnOlderReleaseGoesOnWhileSomeoneTypes(): void
+    public function testADraftOfAPageFromAnOlderReleaseIsADraftOfEachRecordAndItsOpenTabSavesNothingOverWhatItDoesNotKnow(): void
     {
-        $author = 'user:' . self::text(self::at($this->ok('GET', 'session'), 'account', 'id'));
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y01';
         $this->ok('PUT', 'media/' . self::BROT . '/change-set', ['rev' => 0, 'changes' => [['field' => 'caption', 'after' => 'Frisch aus dem Ofen']]]);
-        // As the release before wrote it: what the person said about the photo lies in their draft of the Page.
-        file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode(['id' => $id, 'status' => 'editing', 'rev' => 3, 'baseSeq' => 0, 'format' => 2, 'author' => $author, 'createdAt' => '2026-12-01T10:00:00Z', 'updatedAt' => '2026-12-01T10:05:00Z', 'changes' => [
+        // As the release before wrote it: what the person said about the photo lies in their draft of the Page, which it names.
+        $this->writesAsBefore($id, '2026-12-01T10:05:00Z', ['record' => self::KURS], [
             ['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Kurs am Deich'],
             ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib'],
-        ]]));
+        ]);
 
         self::assertEqualsCanonicalizing(['Kurs am Deich', 'Ein dunkler Laib', 'Frisch aus dem Ofen'], $this->held(), 'Before anyone writes, the panel shows all of it.');
 
-        // The tab that was open during the update saves on, as it always did: everything it holds, under the ID and rev it knows.
-        $this->ok('PUT', self::DRAFT, ['changeSet' => $id, 'rev' => 3, 'changes' => [['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Kurs am Deich'], ['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller'], ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]]);
+        // The tab that was open during the update names the one draft it knows. There are two now, so it is told to look again.
+        $old = ['changeSet' => $id, 'rev' => 3, 'changes' => [['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Kurs am Deich'], ['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller']]];
+        self::assertSame([409, 'stale'], $this->refused('PUT', self::DRAFT, $old), 'Left out, the description would have looked withdrawn.');
+        self::assertSame([409, 'stale'], $this->refused('POST', self::DRAFT . '/publish', ['changeSet' => $id, 'rev' => 3]));
 
-        self::assertEquals(['alt' => 'Ein dunkler Laib', 'caption' => 'Frisch aus dem Ofen'], array_column($this->changesOn(self::BROT), 'after', 'field'), 'It is the draft of the photo now, with what that held already.');
+        self::assertEqualsCanonicalizing(['Kurs am Deich', 'Ein dunkler Laib', 'Frisch aus dem Ofen'], $this->held(), 'Nothing it saved before is gone.');
         self::assertCount(2, $this->pendingFiles());
+        $this->ok('POST', self::DRAFT . '/publish', $this->seen());
+        self::assertSame(['Kurs am Deich', 'Ein dunkler Laib'], [$this->live('title'), $this->described()]);
+    }
+
+    public function testADraftFromAnOlderReleaseThatChangesOneRecordGoesOnInItsOpenTab(): void
+    {
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y01';
+        // A Page's draft that says something about its photo alone was a draft of the Page in that release.
+        $this->writesAsBefore($id, '2026-12-01T10:05:00Z', ['record' => self::KURS], [['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib']]);
+
+        $this->ok('PUT', self::DRAFT, ['changeSet' => $id, 'rev' => 3, 'changes' => [['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein heller Laib']]]);
+
+        self::assertSame(['Ein heller Laib'], $this->held());
         $this->ok('POST', self::DRAFT . '/publish', ['changeSet' => $id, 'rev' => 4]);
-        self::assertSame(['Kurs am Deich', 'Keller', 'Ein dunkler Laib'], [$this->live('title'), $this->live('raum'), $this->described()]);
+        self::assertSame('Ein heller Laib', $this->described());
+    }
+
+    public function testWhatTheNewestDraftBeatsAtTheUpdateIsInThePersonsTrash(): void
+    {
+        // In the release before, a person could have another word for one photo in the draft of each Page that shows it, and in the library.
+        $this->author = 'user:' . self::text(self::at($this->ok('GET', 'session'), 'account', 'id'));
+        $this->writesAsBefore('cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', '2026-12-01T10:05:00Z', [], [
+            ['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Kurs am Deich'],
+            ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Vom Kurs'],
+        ]);
+        $this->writesAsBefore('cs_01JFQ8M3XK7T9V2B5N4R6W8Y02', '2026-12-03T10:05:00Z', [], [
+            ['page' => self::BACKSTUBE, 'field' => 'title', 'before' => 'Über die Backstube', 'after' => 'Die Backstube'],
+            ['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Von der Backstube'],
+        ]);
+        $this->writesAsBefore('cs_01JFQ8M3XK7T9V2B5N4R6W8Y03', '2026-12-02T10:05:00Z', [], [['page' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Aus der Bibliothek']]);
+
+        // The first thing anyone saves after the update gives every draft its record.
+        $this->asBen(fn (): array => $this->autosave(0, ['raum' => 'Keller']));
+
+        self::assertSame(['Von der Backstube'], array_column($this->changesOn(self::BROT), 'after'), 'The one saved last holds.');
+
+        $trash = $this->rows($this->ok('GET', 'trash')['drafts']);
+        self::assertSame([self::BROT, self::BROT], array_column($trash, 'record'));
+        $this->ok('POST', 'media/' . self::BROT . '/change-set/discard', $this->seen(self::BROT));
+        foreach ($trash as $beaten) {
+            $this->ok('POST', 'media/' . self::BROT . '/change-set/restore', ['id' => $beaten['id'], 'rev' => $beaten['rev']]);
+            $words[] = array_column($this->changesOn(self::BROT), 'after')[0];
+            $this->ok('POST', 'media/' . self::BROT . '/change-set/discard', $this->seen(self::BROT));
+        }
+        self::assertEqualsCanonicalizing(['Vom Kurs', 'Aus der Bibliothek'], $words ?? [], 'Each of the other two comes back with one press.');
+        self::assertSame(['Kurs am Deich'], $this->held(), 'And each Page keeps what was written on it.');
+    }
+
+    public function testATabActsOnWhatItShowedAndOnNothingAnotherTabWroteSince(): void
+    {
+        $this->autosave(0, ['title' => 'Herbstfest']);
+        $tab = $this->seen();
+        $this->asBen(fn (): array => $this->ok('PUT', 'media/' . self::BROT . '/change-set', ['rev' => 0, 'changes' => [['field' => 'alt', 'after' => 'Ben schreibt noch']]]));
+        // In another tab, on another Page that shows the same photo.
+        $this->ok('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['page' => self::BROT, 'field' => 'alt', 'after' => 'Noch nicht fertig']]]);
+
+        foreach (['publish' => [], 'schedule' => ['start' => '2090-10-12T10:00', 'end' => null], 'discard' => [], 'resolve' => ['resolutions' => []]] as $verb => $more) {
+            self::assertSame([409, 'stale'], $this->refused('POST', self::DRAFT . "/$verb", $tab + $more), $verb);
+        }
+        self::assertSame([409, 'stale'], $this->refused('PUT', self::DRAFT, $tab + ['changes' => [['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Herbstfest am Deich']]]), 'Nor does it save on without a look.');
+
+        self::assertSame(['Brotbackkurs', 'Ein Laib Brot'], [$this->live('title'), $this->described()]);
+        self::assertSame(['Herbstfest', 'Noch nicht fertig'], $this->held(), 'The answer shows the tab what is new.');
+        self::assertSame(['Ben schreibt noch'], $this->asBen(fn (): array => array_column($this->changesOn(self::BROT), 'after')));
+        self::assertSame([], $this->rows($this->ok('GET', 'scheduled')['scheduled']));
+
+        $this->ok('POST', self::DRAFT . '/publish', $this->seen());
+        self::assertSame(['Herbstfest', 'Noch nicht fertig'], [$this->live('title'), $this->described()], 'Pressed again with all of it in view, all of it goes.');
+    }
+
+    /** @return array{changeSet: mixed, rev: mixed, with: object} all that a tab which opens the record now has seen of the person's draft of it */
+    private function seen(string $record = self::KURS): array
+    {
+        $set = $this->ok('GET', (str_starts_with($record, 'md_') ? 'media/' : 'pages/') . $record)['changeSet'];
+        self::assertIsArray($set);
+        self::assertIsArray($set['with']);
+
+        return ['changeSet' => $set['id'], 'rev' => $set['rev'], 'with' => (object) $set['with']];
+    }
+
+    /**
+     * Puts a draft of Anna's into `pending/` as the release before wrote it: one set for all a person changed on a Page.
+     *
+     * @param array<string, string> $more
+     * @param list<array<string, mixed>> $changes
+     */
+    private function writesAsBefore(string $id, string $savedAt, array $more, array $changes): void
+    {
+        // Asked before the first of them is written, since any request of a person gives every draft one record.
+        $author = $this->author ??= 'user:' . self::text(self::at($this->ok('GET', 'session'), 'account', 'id'));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode(['id' => $id, 'status' => 'editing', 'rev' => 3, 'baseSeq' => 0, 'format' => 2, 'author' => $author, 'createdAt' => '2026-12-01T10:00:00Z', 'updatedAt' => $savedAt, 'changes' => $changes] + $more));
     }
 
     private function draft(): string

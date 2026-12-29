@@ -38,6 +38,8 @@ export interface Change {
 export interface ChangeSet {
   readonly id: string
   readonly rev: number
+  /** The `rev` of each further draft it is shown together with, by ID. */
+  readonly with?: Readonly<Record<string, number>>
   readonly changes: ReadonlyArray<Change>
 }
 
@@ -69,6 +71,8 @@ export interface Draft {
   /** The server's set as the draft last saw it: its ID, null for none, and its `rev`. */
   readonly changeSet: string | null
   readonly rev: number
+  /** The `rev` of each further draft the server showed together with it, by ID: what the person wrote about the files a Page shows. */
+  readonly with: Readonly<Record<string, number>>
   /** The `after` of each key the server's set holds. */
   readonly saved: Values
   /** Changes in the set that the draft has no key for, such as Translations. Autosave sends them back as they are. */
@@ -81,10 +85,11 @@ export interface Draft {
   readonly behind: boolean
 }
 
-/** An autosave. It names the set it builds on, because each set counts its `rev` from 1. */
+/** An autosave. It names all the tab saw of the draft it builds on: the set, because each set counts its `rev` from 1, and each further one shown with it. */
 export interface Request {
   readonly changeSet: string | null
   readonly rev: number
+  readonly with: Readonly<Record<string, number>>
   readonly changes: ReadonlyArray<Sent>
 }
 
@@ -130,7 +135,7 @@ export const make = (options: {
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
   const stacks = Object.fromEntries((options.stacks ?? []).map((key) => [key, options.live[key] ?? null]))
-  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks, begun: {}, behind: false }
+  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, with: {}, saved: {}, kept: [], stacks, begun: {}, behind: false }
   return { ...synced(draft, options.changeSet, true), behind: options.behind === true }
 }
 
@@ -182,6 +187,7 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
     values: adopt ? { ...adopted, ...Object.fromEntries(along.map((change) => [keyOf(change), change.before])) } : draft.values,
     changeSet: changeSet?.id ?? null,
     rev: changeSet?.rev ?? 0,
+    with: changeSet?.with ?? {},
     saved,
     kept: changes.filter((change) => !(keyOf(change) in draft.before) && stackOf(draft, change) === undefined),
   }
@@ -477,6 +483,7 @@ export const published = (draft: Draft, live: Draft): Draft => ({
   stacks: Object.fromEntries(Object.keys(draft.stacks).map((stack) => [stack, stack in live.saved ? live.saved[stack] : live.before[stack]])),
   changeSet: null,
   rev: 0,
+  with: {},
   saved: {},
   kept: [],
   behind: false,
@@ -484,7 +491,7 @@ export const published = (draft: Draft, live: Draft): Draft => ({
 
 /** The draft once its set waits in the schedule: what was edited since is a new draft on the live values. */
 export const scheduled = (draft: Draft): Draft =>
-  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], behind: false }, unsaved(draft))
+  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, with: {}, saved: {}, kept: [], behind: false }, unsaved(draft))
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {
@@ -552,8 +559,8 @@ export const count = (draft: Draft): number => changesOf(draft).length
 export const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
   a.length === b.length && a.every((change) => b.some((other) => keyOf(other) === keyOf(change) && equal(other.after, change.after)))
 
-/** The server's set as the draft last saw it, as every request that builds on it names it. */
-export const seen = ({ changeSet, rev }: Draft): Pick<Request, "changeSet" | "rev"> => ({ changeSet, rev })
+/** All the draft last saw of the server's, as every request that builds on it names it. */
+export const seen = ({ changeSet, rev, with: others }: Draft): Pick<Request, "changeSet" | "rev" | "with"> => ({ changeSet, rev, with: others })
 
 const NEVER = Symbol("never held")
 

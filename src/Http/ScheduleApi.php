@@ -76,7 +76,7 @@ final readonly class ScheduleApi
         if ($seen === null) {
             return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade die Seite neu.']);
         }
-        $answer = $this->scheduled->approve(PanelApi::author($account), $record, $seen[0], $seen[1], $input->start ?? null, $input->end ?? null);
+        $answer = $this->scheduled->approve(PanelApi::author($account), $record, $seen, $input->start ?? null, $input->end ?? null);
 
         return match ($answer['result']) {
             'approved' => PanelApi::json(200, $answer),

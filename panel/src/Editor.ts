@@ -956,7 +956,7 @@ export const make = (options: {
             return field === undefined ? [] : [[path, field.label]]
           }),
         )
-        localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, ...Draft.seen(open.draft), labels }))
+        localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, changeSet: open.draft.changeSet, rev: open.draft.rev, labels }))
       }
     } catch {
       // Without storage, an expired session still loses what it could not save.
@@ -1290,15 +1290,23 @@ export const make = (options: {
     )
   }
 
-  const reloadAfterStale = async (page: string, takenBy: string | null = null) => {
+  const reloadAfterStale = async (page: string, takenBy: string | null = null, now?: Api.ChangeSet | null) => {
     // Someone who went on to another record stays there.
-    if (current()?.page !== page) return
+    const shown = current()
+    if (shown?.page !== page) return
     if (takenBy !== null) {
       // The list of what became of the person's drafts says who has it now, on every screen.
       options.onPublished()
       return open(page)
     }
-    return open(page, "In einem anderen Tab wurde diese Seite inzwischen gespeichert. Du siehst jetzt den neuesten Stand.")
+    // The record's own draft is as this tab saw it: what is new is what the person wrote elsewhere about a file the Page shows.
+    const isAboutAFile = now !== undefined && now !== null && now.id === shown.draft.changeSet && now.rev === shown.draft.rev
+    return open(
+      page,
+      isAboutAFile
+        ? "In einem anderen Tab wurde inzwischen etwas zu einem Foto oder Dokument dieser Seite gespeichert. Du siehst jetzt den neuesten Stand."
+        : "In einem anderen Tab wurde diese Seite inzwischen gespeichert. Du siehst jetzt den neuesten Stand.",
+    )
   }
 
   /** Applies a saved set the server answered, unless a newer answer was applied already. */
@@ -1401,7 +1409,7 @@ export const make = (options: {
           again = true
           return null
         }
-        await reloadAfterStale(before.page, result.failure.takenBy)
+        await reloadAfterStale(before.page, result.failure.takenBy, result.failure.changeSet)
         return null
       case "Api.Unauthorized":
         unauthorized(result.failure)
@@ -1675,7 +1683,7 @@ export const make = (options: {
     }
     switch (result.failure._tag) {
       case "Api.Stale":
-        return reloadAfterStale(target.page, result.failure.takenBy)
+        return reloadAfterStale(target.page, result.failure.takenBy, result.failure.changeSet)
       case "Api.Conflicted": {
         const { moved, movedBy } = result.failure.changeSet ?? { moved: [], movedBy: null }
         return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, movedBy })))
@@ -1786,7 +1794,7 @@ export const make = (options: {
     }
     switch (result.failure._tag) {
       case "Api.Stale":
-        await reloadAfterStale(target.page, result.failure.takenBy)
+        await reloadAfterStale(target.page, result.failure.takenBy, result.failure.changeSet)
         return null
       case "Api.Conflicted":
         await recheck()
@@ -1832,7 +1840,7 @@ export const make = (options: {
     }
     switch (result.failure._tag) {
       case "Api.Stale":
-        return reloadAfterStale(target.page, result.failure.takenBy)
+        return reloadAfterStale(target.page, result.failure.takenBy, result.failure.changeSet)
       case "Api.Unauthorized":
         return unauthorized(result.failure)
       case "Api.Conflicted": {
@@ -2230,7 +2238,7 @@ export const make = (options: {
       const result = await run(Api.discardDraft({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
       if (Result.isFailure(result)) {
         if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
-        if (result.failure._tag === "Api.Stale") return reloadAfterStale(target.page, result.failure.takenBy)
+        if (result.failure._tag === "Api.Stale") return reloadAfterStale(target.page, result.failure.takenBy, result.failure.changeSet)
         return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")
       }
     }

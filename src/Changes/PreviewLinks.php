@@ -17,6 +17,7 @@ use Leporello\TestHooks;
  *
  * A link lives for 7 days, until it is revoked, and only while its Change set is still a draft or an
  * open Proposal: publishing the set, discarding or rejecting it ends every link to it without touching the links' files.
+ * A link to a person's draft of a Page names the Page too, and one of the drafts that made it up when the link was made.
  */
 final readonly class PreviewLinks
 {
@@ -44,12 +45,13 @@ final readonly class PreviewLinks
         return new self("$storage/preview-links", $pending, new AtomicFiles("$storage/tmp"));
     }
 
-    public function create(ChangeSet $set, string $author): PreviewLink
+    /** @param ?string $record the Page, for a link to $author's draft of it, of which $set is a part */
+    public function create(ChangeSet $set, string $author, ?string $record = null): PreviewLink
     {
         $this->prune();
         $secret = 'lpv_' . rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '=');
         $now = TestHooks::time();
-        $link = new PreviewLink(Ids::new('pv'), $set->id, $author, gmdate('Y-m-d\TH:i:s\Z', $now), $now + self::DAYS * 86400, $secret);
+        $link = new PreviewLink(Ids::new('pv'), $set->id, $author, gmdate('Y-m-d\TH:i:s\Z', $now), $now + self::DAYS * 86400, $secret, $record);
         $this->write("$this->folder/" . hash('sha256', $secret) . '.json', $link);
 
         return $link;
@@ -72,25 +74,39 @@ final readonly class PreviewLinks
         return $link === null || $set === null ? null : [$link, $set];
     }
 
-    /** @return list<PreviewLink> the living links to the Change set $changeSet, oldest first */
-    public function to(string $changeSet): array
+    /**
+     * @param string ...$changeSets a Change set, or the parts of a draft of the Page $record
+     * @return list<PreviewLink> the living links to it, oldest first
+     */
+    public function to(?string $record, string ...$changeSets): array
     {
-        $links = array_values(array_filter($this->all(), fn (PreviewLink $link): bool => $link->changeSet === $changeSet && $this->living($link) !== null));
+        $links = array_values(array_filter($this->all(), fn (PreviewLink $link): bool => self::isTo($link, $record, $changeSets) && $this->living($link) !== null));
         usort($links, static fn (PreviewLink $a, PreviewLink $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
 
         return $links;
     }
 
-    /** Revokes the link $id to the Change set $changeSet. False when there is no such link. */
-    public function revoke(string $changeSet, string $id): bool
+    /** Revokes the link $id to what to() takes. False when there is no such link. */
+    public function revoke(string $id, ?string $record, string ...$changeSets): bool
     {
         foreach ($this->all() as $file => $link) {
-            if ($link->id === $id && $link->changeSet === $changeSet) {
+            if ($link->id === $id && self::isTo($link, $record, $changeSets)) {
                 return unlink($file);
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether $link shows one of $changeSets, for the Page $record if it names a Page: what a person wrote about a photo
+     * is part of their draft of every Page that shows it, and a link shows one of those Pages.
+     *
+     * @param array<string> $changeSets
+     */
+    private static function isTo(PreviewLink $link, ?string $record, array $changeSets): bool
+    {
+        return in_array($link->changeSet, $changeSets, true) && ($link->record === null || $link->record === $record);
     }
 
     /**
@@ -112,7 +128,7 @@ final readonly class PreviewLinks
     {
         foreach ($this->all() as $file => $link) {
             if ($link->changeSet === $from) {
-                $this->write($file, new PreviewLink($link->id, $to, $link->author, $link->createdAt, $link->expiresAt, $link->token));
+                $this->write($file, new PreviewLink($link->id, $to, $link->author, $link->createdAt, $link->expiresAt, $link->token, $link->record));
             }
         }
     }
@@ -125,7 +141,7 @@ final readonly class PreviewLinks
             'author' => $link->author,
             'createdAt' => $link->createdAt,
             'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $link->expiresAt),
-        ] + ($link->token === null ? [] : ['token' => $link->token])));
+        ] + ($link->token === null ? [] : ['token' => $link->token]) + ($link->record === null ? [] : ['record' => $link->record])));
     }
 
     /** The Change set a link shows, while the link lives. */
@@ -181,6 +197,6 @@ final readonly class PreviewLinks
         /** @var array{string, string, string, string, string} $fields */
         $expiresAt = strtotime($fields[4]);
 
-        return $expiresAt === false ? null : new PreviewLink($fields[0], $fields[1], $fields[2], $fields[3], $expiresAt, is_string($record->token ?? null) ? $record->token : null);
+        return $expiresAt === false ? null : new PreviewLink($fields[0], $fields[1], $fields[2], $fields[3], $expiresAt, is_string($record->token ?? null) ? $record->token : null, is_string($record->record ?? null) ? $record->record : null);
     }
 }

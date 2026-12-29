@@ -76,6 +76,17 @@ final class Ids
         return "cs_$ulid";
     }
 
+    /** The Unix seconds at which $id says it was made, which is whatever the device that made it took for the time. */
+    public static function madeAt(string $id): int
+    {
+        $ms = 0;
+        foreach (str_split(substr($id, 3, 10)) as $digit) {
+            $ms = $ms * 32 + (int) strpos('0123456789ABCDEFGHJKMNPQRSTVWXYZ', $digit);
+        }
+
+        return intdiv($ms, 1000);
+    }
+
     /** A fresh ID of the kind $prefix: 48 bits of milliseconds, then 80 random bits. */
     public static function new(string $prefix): string
     {

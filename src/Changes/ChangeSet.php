@@ -42,6 +42,8 @@ final readonly class ChangeSet
      * @param array<string, string> $pending the PENDING_ONLY keys that are set
      * @param ?\stdClass $redaction what a `redact` did, on the log entry that records it
      * @param ?string $appliedAt when a set in the log went live
+     * @param array<string, int> $with of a draft as the panel shows it (joinedWith()): the `rev` of each further draft it is
+     *     shown together with, by that draft's ID. It is never stored.
      */
     private function __construct(
         public string $id,
@@ -57,13 +59,15 @@ final readonly class ChangeSet
         private array $pending = [],
         private ?\stdClass $redaction = null,
         public ?string $appliedAt = null,
+        public array $with = [],
     ) {}
 
     /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
     public static function fromJson(string $json, string $path, string $sourceLanguage): self
     {
         try {
-            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts', ...self::PENDING_ONLY]);
+            // `record` is what main named the Page a draft was written on, before a draft changed one record.
+            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts', 'record', ...self::PENDING_ONLY]);
         } catch (\JsonException $e) {
             throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
         }
@@ -319,6 +323,19 @@ final readonly class ChangeSet
     public function withChanges(array $changes): self
     {
         return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending, $this->redaction, $this->appliedAt);
+    }
+
+    /**
+     * This draft as the panel shows it together with $others, the drafts of the files its Page shows: under its ID and
+     * `rev` with the changes of all, and with the `rev` of each other, so that a tab can say all it saw.
+     *
+     * @param list<self> $others
+     */
+    public function joinedWith(array $others): self
+    {
+        $changes = array_merge($this->changes, ...array_map(static fn (self $other): array => $other->changes, $others));
+
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending, with: array_combine(array_column($others, 'id'), array_map(static fn (self $other): int => $other->rev ?? 0, $others)));
     }
 
     /**
@@ -660,12 +677,14 @@ final readonly class ChangeSet
 
     /**
      * Whether $set, null for none, is still as a tab last saw it: the set $id at $rev, or no set, which
-     * is null at 0. Every set counts its `rev` from 1, so a `rev` alone does not tell a draft from the
-     * one that was published before it.
+     * is null at 0, and with it the very drafts the tab saw, each at its `rev`. Every set counts its `rev` from 1, so
+     * a `rev` alone does not tell a draft from the one that was published before it.
+     *
+     * @param array{?string, int, array<string, int>} $seen the ID, the `rev`, and each further draft's `rev` by its ID
      */
-    public static function isAsSeen(?self $set, ?string $id, int $rev): bool
+    public static function isAsSeen(?self $set, array $seen): bool
     {
-        return $set?->id === $id && ($set->rev ?? 0) === $rev;
+        return $set?->id === $seen[0] && ($set->rev ?? 0) === $seen[1] && ($set->with ?? []) == $seen[2];
     }
 
     /**

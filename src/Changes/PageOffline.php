@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
-use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Schema\Site;
@@ -39,7 +38,7 @@ final readonly class PageOffline
             if ($status === 'draft') {
                 return ['result' => 'unchanged'];
             }
-            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->log()->head(), [new FieldChange($id, Page::STATUS, null, $status, 'draft')]);
+            $set = ChangeSet::editing($this->publish->newId(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->log()->head(), [new FieldChange($id, Page::STATUS, null, $status, 'draft')]);
 
             return (new EditingChangeSets($this->content, $this->schema, $this->publish))->withOffline($set, $author, $id);
         });

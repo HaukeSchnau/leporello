@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
-use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Render\UrlTree;
@@ -53,7 +52,7 @@ final readonly class PageDeletion
             foreach (array_filter(array_unique($files), $library->holds(...)) as $file) {
                 $changes[] = new FieldChange($file, '$media', null, $library->decoded($file), null);
             }
-            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->sets->head(), $changes);
+            $set = ChangeSet::editing($this->publish->newId(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->sets->head(), $changes);
             $draft = $this->sets->own($author, $id);
 
             return new Together($set, put: $draft === null ? [] : [$draft->droppedByAuthor(TestHooks::now())], mayWait: false);

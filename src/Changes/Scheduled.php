@@ -8,7 +8,6 @@ use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
-use Leporello\Json;
 use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
@@ -63,20 +62,21 @@ final readonly class Scheduled
      * $end, both on the Site's wall clock. It is held to everything a Publish checks, now: what keeps
      * it from going live now comes back at once, and the draft stays a draft. Asked again after a lost answer, it says the same.
      *
+     * @param array{?string, int, array<string, int>} $seen the draft as the person saw it (EditingChangeSets)
      * @return Refusal|BadTime|array{result: 'approved'|'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
      */
-    public function approve(string $author, string $record, ?string $id, int $rev, mixed $start, mixed $end): array
+    public function approve(string $author, string $record, array $seen, mixed $start, mixed $end): array
     {
-        return $this->publish->hold(function () use ($author, $record, $id, $rev, $start, $end): array {
+        return $this->publish->hold(function () use ($author, $record, $seen, $start, $end): array {
             $set = $this->sets->of($author, $record);
-            $asked = $id === null || $set?->id === $id ? null : $this->get($id);
-            if ($asked !== null && $asked->approvedBy() === $author && $asked->rev === $rev && $this->shownTimes($asked) === ['start' => $start, 'end' => $end]) {
+            $asked = $seen[0] === null || $set?->id === $seen[0] ? null : $this->get($seen[0]);
+            if ($asked !== null && $asked->approvedBy() === $author && $asked->rev === $seen[1] && $this->shownTimes($asked) === ['start' => $start, 'end' => $end]) {
                 return ['result' => 'approved', 'id' => $asked->id];
             }
             if ($set === null) {
                 return ['result' => 'missing', 'id' => $record];
             }
-            if (!ChangeSet::isAsSeen($set, $id, $rev)) {
+            if (!ChangeSet::isAsSeen($set, $seen)) {
                 return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
             }
             $times = $this->times($start, $end);
@@ -96,9 +96,9 @@ final readonly class Scheduled
     /**
      * Has the Page $page go off the Website at $start and, with $end, back at $end, as a set of its Status alone by
      * $author. What they have begun to write on the Page goes on waiting, as it does when the Page goes at once
-     * (PageOffline). Asked again, it is the set that waits already.
+     * (PageOffline). The same press arriving again is told what became of its plan, also when someone moved it since.
      *
-     * @return Refusal|BadTime|array{result: 'approved'|'unknown'|'unchanged', id: string}
+     * @return Refusal|BadTime|array{result: 'approved'|'unknown'|'unchanged', id: string}|array{result: 'already', id: string, seq: int}
      */
     public function offline(string $author, string $page, mixed $start, mixed $end): array
     {
@@ -110,16 +110,17 @@ final readonly class Scheduled
             }
             $change = new FieldChange($page, Page::STATUS, null, $status, 'draft');
             $this->publish->demand([$change]);
-            foreach ($this->all() as $waits) {
-                if ($waits->approvedBy() === $author && $waits->status === 'approved' && count($waits->changes) === 1 && Json::equal($waits->changes[0]->toJson(), $change->toJson()) && $this->shownTimes($waits) === ['start' => $start, 'end' => $end]) {
-                    return ['result' => 'approved', 'id' => $waits->id];
-                }
+            $id = $this->publish->newId();
+            $before = $this->publish->madeBefore($id, $author);
+            if ($before !== null) {
+                // The press arrived before: its plan waits, with whatever times it has by now, or went as planned.
+                return $before[1] === null ? ['result' => 'approved', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $before[1]];
             }
             $times = $this->times($start, $end);
             if (isset($times['code'])) {
                 return $times;
             }
-            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->log->head(), [$change]);
+            $set = ChangeSet::editing($id, ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->log->head(), [$change]);
             $refusal = $this->publish->refusal($set);
             if ($refusal !== null) {
                 return $refusal;

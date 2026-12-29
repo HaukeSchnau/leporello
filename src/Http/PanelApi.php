@@ -1186,15 +1186,21 @@ final readonly class PanelApi
     }
 
     /**
-     * The living preview links to the editor's draft of the Page. None without a draft.
+     * The living preview links to the editor's draft of the Page, with what they wrote about the files it shows. None without a draft.
      *
      * @return array{int, string, array<string, string>}
      */
     private function previewLinks(Account $account, string $page): array
     {
-        $set = $this->editingSets()->own(self::author($account), $page);
+        return self::json(200, ['links' => array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($page, ...$this->partsOf($account, $page))), 'team' => $this->team($account, $page)]);
+    }
 
-        return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id)), 'team' => $this->team($account, $page)]);
+    /** @return list<string> the drafts that make up the editor's draft of the Page, by their IDs */
+    private function partsOf(Account $account, string $page): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+
+        return $set === null ? [] : [$set->id, ...array_map(strval(...), array_keys($set->with))];
     }
 
     /** @return list<string> the names of everyone else who can log in and may change the Page, so sees its drafts on the start page */
@@ -1214,20 +1220,19 @@ final readonly class PanelApi
      */
     private function createPreviewLink(Account $account, string $page): array
     {
-        $set = $this->editingSets()->own(self::author($account), $page);
+        $set = $this->editingSets()->of(self::author($account), $page);
         if ($set === null) {
             return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
         }
         $this->bring(self::author($account), $set->toJson());
 
-        return self::json(201, ['link' => Preview::linked($this->site, PreviewLinks::of($this->site)->create($set, self::author($account)))]);
+        return self::json(201, ['link' => Preview::linked($this->site, PreviewLinks::of($this->site)->create($set, self::author($account), $page))]);
     }
 
     /** @return array{int, string, array<string, string>} the links that remain */
     private function revokePreviewLink(Account $account, string $page, string $id): array
     {
-        $set = $this->editingSets()->own(self::author($account), $page);
-        if ($set === null || !PreviewLinks::of($this->site)->revoke($set->id, $id)) {
+        if (!PreviewLinks::of($this->site)->revoke($id, $page, ...$this->partsOf($account, $page))) {
             return self::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']);
         }
 
@@ -1888,7 +1893,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
-        $answer = $sets->discard(self::author($account), $page, $seen[0], $seen[1]);
+        $answer = $sets->discard(self::author($account), $page, $seen);
 
         return $answer['result'] === 'discarded'
             ? self::json(200, $answer)
@@ -1947,7 +1952,7 @@ final readonly class PanelApi
         }
         // The description of a photo is a change on it, so the photo goes online first.
         $this->bring(self::author($account), implode(' ', array_column($edits, 'page')));
-        $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
+        $saved = $sets->save(self::author($account), $page, $seen, $edits, $inFlight);
 
         return match ($saved['result']) {
             'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $page, $saved['changeSet'])] + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
@@ -1958,19 +1963,27 @@ final readonly class PanelApi
     }
 
     /**
-     * The editing set a request builds on, as the editor's tab last saw it: its ID in `changeSet` and
-     * its `rev`. Without one, `changeSet` is null or left out and `rev` is 0.
+     * The draft a request builds on, as the editor's tab last saw it: its ID in `changeSet` and its `rev`, and in `with`
+     * the `rev` of each further draft it was shown together with, by ID. Without a draft, `changeSet` is null or left
+     * out and `rev` is 0. A request without `with` saw no further draft.
      *
-     * @return ?array{?string, int} null when the request does not say
+     * @return ?array{?string, int, array<string, int>} null when the request does not say
      */
     public static function seen(\stdClass $input): ?array
     {
-        [$id, $rev] = [$input->changeSet ?? null, $input->rev ?? null];
-        if (!is_int($rev) || $rev < 0 || !($id === null ? $rev === 0 : is_string($id) && Ids::isChangeSet($id))) {
+        [$id, $rev, $with] = [$input->changeSet ?? null, $input->rev ?? null, $input->with ?? new \stdClass()];
+        if (!is_int($rev) || $rev < 0 || !($id === null ? $rev === 0 : is_string($id) && Ids::isChangeSet($id)) || !$with instanceof \stdClass) {
             return null;
         }
+        $revs = [];
+        foreach (get_object_vars($with) as $part => $at) {
+            if (!is_int($at) || !Ids::isChangeSet((string) $part)) {
+                return null;
+            }
+            $revs[(string) $part] = $at;
+        }
 
-        return [$id, $rev];
+        return [$id, $rev, $revs];
     }
 
     /**
@@ -2024,7 +2037,7 @@ final readonly class PanelApi
         if ($set !== null) {
             $this->bring(self::author($account), $set->toJson());
         }
-        $answer = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->write(fn (): Together|array => $sets->toPublish(self::author($account), $page, $seen[0], $seen[1]));
+        $answer = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->write(fn (): Together|array => $sets->toPublish(self::author($account), $page, $seen));
 
         return match ($answer['result']) {
             'stale' => $this->stale($sets, $account, $page, $seen[0], $sets->of(self::author($account), $page)),
@@ -2052,7 +2065,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
-        $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], self::at($page, $resolutions));
+        $resolved = $sets->resolve(self::author($account), $page, $seen, self::at($page, $resolutions));
         $changeSet = ['changeSet' => $this->changeSet($sets, $page, $resolved['changeSet'])];
 
         return match ($resolved['result']) {
@@ -2210,6 +2223,7 @@ final readonly class PanelApi
             'id' => $set->id,
             'status' => $set->status,
             'rev' => $set->rev,
+            'with' => (object) $set->with,
             'baseSeq' => $set->baseSeq,
             'head' => $sets->head(),
             'days' => EditingChangeSets::days($set->updatedAt()),
@@ -2613,9 +2627,21 @@ final readonly class PanelApi
                 default => $this->notYours(),
             };
         }
-        $site = $this->site->actingAs($access);
+        $site = $this->site->actingAs($access, self::pressed($request));
 
         return $then($site, new self($site), $account, $session, $id);
+    }
+
+    /**
+     * The ID that a person's press gave the Change set this request makes, in `as` of its JSON body. The panel makes
+     * one for each press that puts something online or into the schedule at once, so the request can arrive twice.
+     */
+    private static function pressed(Request $request): ?string
+    {
+        $input = $request->method === 'GET' || !str_starts_with((string) $request->body, '{') ? null : json_decode((string) $request->body);
+        $as = $input instanceof \stdClass ? $input->as ?? null : null;
+
+        return is_string($as) && preg_match('/\Acs_' . Ids::ULID . '\z/', $as) === 1 ? $as : null;
     }
 
     /** @return array{int, string, array<string, string>} the answer to someone who may not change that, with who may */

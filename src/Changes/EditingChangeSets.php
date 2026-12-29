@@ -50,9 +50,11 @@ use Leporello\TestHooks;
  * person's hands, and all three take the whole of it as one set: publishing, scheduling and discarding. Two bring a
  * set back, taking it back from the schedule and restoring it, and both give each record its draft again (apart()).
  *
- * Every autosave names what it builds on: the set's ID and `rev`, or none and 0 when it starts a set.
- * Anything else is stale, so a second tab never overwrites what the first saved since, not even in a
- * new set after the first tab published the one both had open. What a Page's autosave says about a file is set in the
+ * Whatever acts on a draft names all a tab saw of it (Seen): the first part's ID and `rev`, or none and 0 where there
+ * was no draft, and the `rev` of each further part. Anything else is stale, so a second tab never overwrites what the
+ * first saved since, not even in a new set after the first tab published the one both had open, and nothing goes
+ * online, into the schedule or into the trash that the tab did not show. A request from a release that names the
+ * first part alone holds while the draft has that one part. What a Page's autosave says about a file is set in the
  * draft of the file and leaves the rest of it: the panel sends what the person changed there since it last heard.
  *
  * An upload of several files has a set of its own, which adds each to the library (arriving()). It is no
@@ -64,6 +66,7 @@ use Leporello\TestHooks;
  * A resolution's `now` is the live value the person chose against.
  *
  * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}
+ * @phpstan-type Seen array{?string, int, array<string, int>}
  * @phpstan-type Resolution array{page: string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
  * @phpstan-type Moved array{page: string, field: string, lang?: string, now: mixed}
  * @phpstan-import-type Use from \Leporello\Media\Uses
@@ -160,7 +163,7 @@ final readonly class EditingChangeSets
     /** @param list<ChangeSet> $parts */
     private static function whole(array $parts): ?ChangeSet
     {
-        return $parts === [] ? null : $parts[0]->withChanges(array_merge(...array_map(static fn (ChangeSet $part): array => $part->changes, $parts)));
+        return $parts === [] ? null : $parts[0]->joinedWith(array_slice($parts, 1));
     }
 
     /**
@@ -301,20 +304,19 @@ final readonly class EditingChangeSets
      * and the server takes it on top of that autosave too, whichever of the two arrives first: the
      * autosave that arrives second is then stale.
      *
-     * @param ?string $id the set the autosave builds on, null for none
-     * @param int $rev its `rev`, 0 for none
+     * @param Seen $seen the draft the autosave builds on
      * @param list<Edit> $edits every Field change the editor holds for the Page
-     * @param ?list<Edit> $inFlight the edits of the autosave at $rev still on its way, if any
+     * @param ?list<Edit> $inFlight the edits of the autosave at that `rev` still on its way, if any
      * @return Saved
      */
-    public function save(string $author, string $page, ?string $id, int $rev, array $edits, ?array $inFlight = null): array
+    public function save(string $author, string $page, array $seen, array $edits, ?array $inFlight = null): array
     {
-        return $this->publish->hold(function () use ($author, $page, $id, $rev, $edits, $inFlight): array {
-            $seen = $this->of($author, $page);
+        return $this->publish->hold(function () use ($author, $page, $seen, $edits, $inFlight): array {
+            $now = $this->of($author, $page);
             // The autosave in flight edits the set at hand, empties it, or starts one the tab has no ID of yet.
-            $canHoldIt = $inFlight !== null && ($seen === null || $id === null || $seen->id === $id);
-            if (!ChangeSet::isAsSeen($seen, $id, $rev) && !($canHoldIt && $this->holds($author, $page, $inFlight))) {
-                return ['result' => 'stale', 'changeSet' => $seen];
+            $canHoldIt = $inFlight !== null && ($now === null || $seen[0] === null || $now->id === $seen[0]);
+            if (!ChangeSet::isAsSeen($now, $seen) && !($canHoldIt && $this->holds($author, $page, $inFlight))) {
+                return ['result' => 'stale', 'changeSet' => $now];
             }
 
             return $this->saved($author, $page, $edits);
@@ -399,15 +401,16 @@ final readonly class EditingChangeSets
      * Who lets go of their photo for a colleague's keeps what they wrote about theirs, where it always was: in their
      * draft of that file, which the Page shows no more. `aside` names those files.
      *
+     * @param Seen $was the draft as the person saw it
      * @param list<Resolution> $resolutions
      * @return array{result: 'saved'|'stale'|'movedAgain', changeSet: ?ChangeSet, aside?: list<string>}
      */
-    public function resolve(string $author, string $page, ?string $id, int $rev, array $resolutions): array
+    public function resolve(string $author, string $page, array $was, array $resolutions): array
     {
-        return $this->publish->hold(function () use ($author, $page, $id, $rev, $resolutions): array {
+        return $this->publish->hold(function () use ($author, $page, $was, $resolutions): array {
             $parts = $this->parts($author, $page);
             $seen = self::whole($parts);
-            if ($seen === null || !ChangeSet::isAsSeen($seen, $id, $rev)) {
+            if ($seen === null || !ChangeSet::isAsSeen($seen, $was)) {
                 return ['result' => 'stale', 'changeSet' => $seen];
             }
             [$put, $drop, $answered] = [[], [], 0];
@@ -618,17 +621,18 @@ final readonly class EditingChangeSets
      * Discards $author's draft of $record as they saw it, as one set. Its record stays for RECORD_DAYS, and restore()
      * brings it back whole, a new Page and what conflicts in it included. Asked again after a lost answer, it says the same.
      *
+     * @param Seen $seen
      * @return array{result: 'discarded', id: string}|array{result: 'stale', changeSet: ?ChangeSet}
      */
-    public function discard(string $author, string $record, ?string $id, int $rev): array
+    public function discard(string $author, string $record, array $seen): array
     {
-        return $this->publish->hold(function () use ($author, $record, $id, $rev): array {
+        return $this->publish->hold(function () use ($author, $record, $seen): array {
             $set = $this->of($author, $record);
-            if ($set === null || !ChangeSet::isAsSeen($set, $id, $rev)) {
-                $seen = $id === null ? null : $this->pendingSet($id);
+            if ($set === null || !ChangeSet::isAsSeen($set, $seen)) {
+                $dropped = $seen[0] === null ? null : $this->pendingSet($seen[0]);
 
-                return $seen !== null && $seen->isDroppedBy($author) && $seen->rev === $rev
-                    ? ['result' => 'discarded', 'id' => $seen->id]
+                return $dropped !== null && $dropped->isDroppedBy($author) && $dropped->rev === $seen[1]
+                    ? ['result' => 'discarded', 'id' => $dropped->id]
                     : ['result' => 'stale', 'changeSet' => $set];
             }
             $this->leaves($author, $record, $set->droppedByAuthor(TestHooks::now()));
@@ -678,16 +682,17 @@ final readonly class EditingChangeSets
      * $author's draft of $record to put online as one entry of the Change log, as they saw it. When it can't go
      * online, every draft is as it was.
      *
+     * @param Seen $seen
      * @return Together|array{result: 'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
      */
-    public function toPublish(string $author, string $record, ?string $id, int $rev): Together|array
+    public function toPublish(string $author, string $record, array $seen): Together|array
     {
         $parts = $this->parts($author, $record);
         $set = self::whole($parts);
         if ($set === null) {
-            return ['result' => 'missing', 'id' => (string) $id];
+            return ['result' => 'missing', 'id' => (string) $seen[0]];
         }
-        if (!ChangeSet::isAsSeen($set, $id, $rev)) {
+        if (!ChangeSet::isAsSeen($set, $seen)) {
             return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
         }
 

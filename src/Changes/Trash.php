@@ -328,7 +328,7 @@ final readonly class Trash
     {
         $deletion = $item['set']->withChanges(array_map(static fn (FieldChange $change): FieldChange => $change->inverse(), $changes));
 
-        return ChangeSet::revertOf($deletion, Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now());
+        return ChangeSet::revertOf($deletion, $this->publish->newId(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now());
     }
 
     private static function file(MediaFile $file): FieldChange

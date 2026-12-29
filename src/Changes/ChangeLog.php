@@ -143,14 +143,21 @@ final readonly class ChangeLog
         $this->files->replace("$this->folder/" . self::file($seq), Json::encode($entry));
     }
 
-    /** The seq of the entry with this Change set ID, searched newest first. */
-    public function seqOf(string $id): ?int
+    /**
+     * The seq of the entry with this Change set ID, searched newest first.
+     *
+     * @param ?string $since the `appliedAt` before which it can't have gone live, for a caller that knows one
+     */
+    public function seqOf(string $id, ?string $since = null): ?int
     {
         foreach ($this->buckets() as $bucket) {
             foreach ($this->files($bucket) as $file) {
                 [$seq, $entry] = $this->read("$bucket/$file");
                 if (($entry->id ?? null) === $id) {
                     return $seq;
+                }
+                if ($since !== null && is_string($entry->appliedAt ?? null) && $entry->appliedAt < $since) {
+                    return null;
                 }
             }
         }

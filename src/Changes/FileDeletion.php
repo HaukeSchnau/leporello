@@ -6,7 +6,6 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\FileEntries;
-use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Json;
@@ -62,7 +61,7 @@ final readonly class FileDeletion
             }
 
             return $changes !== [] && hash_equals($plan['hash'], $hash)
-                ? ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log()->head(), $changes)
+                ? ChangeSet::editing($this->publish->newId(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log()->head(), $changes)
                 : ['result' => 'changed', 'plan' => $plan];
         });
     }

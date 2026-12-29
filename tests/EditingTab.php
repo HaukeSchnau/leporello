@@ -15,7 +15,10 @@ trait EditingTab
     /** @var array<string, string> the ID of the set last seen, by session and record */
     private array $seenSets = [];
 
-    /** $body with the set this tab last saw, when it carries the `rev` of one and names none. */
+    /** @var array<string, mixed> the `rev` of each further draft it was shown together with, by session and record */
+    private array $seenWith = [];
+
+    /** $body with the set this tab last saw and the drafts it was shown with, when it carries the `rev` of one and names none. */
     private function namingItsSet(string $session, string $route, mixed $body): mixed
     {
         $record = self::recordOf($route);
@@ -30,7 +33,7 @@ trait EditingTab
             return $body;
         }
 
-        return ['changeSet' => $this->seenSets["$session $record"] ?? null] + $body;
+        return ['changeSet' => $this->seenSets["$session $record"] ?? null, 'with' => (object) ($this->seenWith["$session $record"] ?? [])] + $body;
     }
 
     /** A Page or a media file as the API answers it to this session now, or null when it is not there. */
@@ -91,6 +94,7 @@ trait EditingTab
         $record = self::recordOf($route) ?? (is_array($body) ? $body['id'] ?? null : null);
         if (is_string($record) && is_array($set) && is_string($set['id'] ?? null)) {
             $this->seenSets["$session $record"] = $set['id'];
+            $this->seenWith["$session $record"] = $set['with'] ?? [];
         }
 
         return $answer;

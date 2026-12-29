@@ -176,7 +176,8 @@ final readonly class Pending
     /**
      * Gives every draft one record. A release from before 2027 kept what a person wrote on a Page about the files it
      * shows in their draft of the Page. It is their draft of each file, and where they had one already that says
-     * something else at the same place, the one saved last holds, as it does from now on.
+     * something else at the same place, the one saved last holds, as it does from now on. What it beats is theirs in
+     * the trash, like a draft they discarded, so nothing they saved is gone.
      *
      * A draft keeps its ID and its `rev`, so a tab that is open on it saves on.
      */
@@ -188,14 +189,24 @@ final readonly class Pending
                 $drafts[$set->id] = $set;
             }
         }
-        [$put, $drop] = [[], []];
+        // When what holds in a file's draft was saved, once a later one joined it.
+        [$put, $drop, $savedAt] = [[], [], []];
         foreach ($drafts as $draft) {
             $byRecord = $draft->byRecord();
             $own = array_shift($byRecord) ?? [];
             foreach ($byRecord as $file => $changes) {
                 $ofFile = array_values(array_filter($put + $drafts, static fn (ChangeSet $set): bool => $set->isEditingOf($draft->author, (string) $file)))[0] ?? null;
-                $next = $ofFile === null ? $draft->leftWith(Ids::newChangeSet(), $changes) : $ofFile->withChanges(self::joined($ofFile->changes, $changes, strcmp((string) $draft->updatedAt(), (string) $ofFile->updatedAt()) > 0));
+                $isLater = strcmp((string) $draft->updatedAt(), $savedAt[$ofFile?->id] ?? (string) $ofFile?->updatedAt()) > 0;
+                if ($isLater && $ofFile !== null) {
+                    $savedAt[$ofFile->id] = (string) $draft->updatedAt();
+                }
+                [$held, $beaten] = self::joined($ofFile->changes ?? [], $changes, $isLater);
+                $next = $ofFile === null ? $draft->leftWith(Ids::newChangeSet(), $changes) : $ofFile->withChanges($held);
                 $put[$next->id] = $next;
+                if ($beaten !== []) {
+                    $lost = ($isLater && $ofFile !== null ? $ofFile : $draft)->leftWith(Ids::newChangeSet(), $beaten)->droppedByAuthor(TestHooks::now());
+                    $put[$lost->id] = $lost;
+                }
             }
             if ($byRecord !== [] && $own === []) {
                 $drop[] = $draft->id;
@@ -212,19 +223,24 @@ final readonly class Pending
      * @param list<FieldChange> $changes
      * @param list<FieldChange> $more
      * @param bool $isLater whether $more holds where both change the same
-     * @return list<FieldChange>
+     * @return array{list<FieldChange>, list<FieldChange>} all of both, and of the one that does not hold what says something else at the same place
      */
     private static function joined(array $changes, array $more, bool $isLater): array
     {
         $at = static fn (FieldChange $change): string => "$change->field $change->lang";
         $byPlace = array_combine(array_map($at, $changes), $changes);
+        $beaten = [];
         foreach ($more as $change) {
-            if ($isLater || !isset($byPlace[$at($change)])) {
-                $byPlace[$at($change)] = isset($byPlace[$at($change)]) ? new FieldChange($change->page, $change->field, $change->lang, $byPlace[$at($change)]->before, $change->after) : $change;
+            $there = $byPlace[$at($change)] ?? null;
+            if ($there !== null && !Json::equal($there->after, $change->after)) {
+                $beaten[] = $isLater ? $there : $change;
+            }
+            if ($isLater || $there === null) {
+                $byPlace[$at($change)] = $there === null ? $change : new FieldChange($change->page, $change->field, $change->lang, $there->before, $change->after);
             }
         }
 
-        return array_values(array_filter($byPlace, static fn (FieldChange $change): bool => !Json::equal($change->before, $change->after)));
+        return [array_values(array_filter($byPlace, static fn (FieldChange $change): bool => !Json::equal($change->before, $change->after))), $beaten];
     }
 
     /**
