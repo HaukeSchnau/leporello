@@ -71,7 +71,7 @@ final class TwoPeopleTest extends TestCase
     private array $made = [];
     private bool $arranged = false;
 
-    /** @var list<array{string, \Closure(): Answer, ?\Closure(array<mixed>): mixed, mixed}> each request that may arrive again: what it was, how to send it, and what of its answer stays the same */
+    /** @var list<array{string, \Closure(): Answer, ?\Closure(array<mixed>): mixed, mixed, ?string}> each request that may arrive again: what it was, how to send it, what of its answer stays the same, and the ID its press gave the set it made */
     private array $sent = [];
 
     /** @var array<string, array<string, array{array{changeSet: ?string, rev: int, with: array<mixed>}, Changes}>> the draft of each record as a tab that the person left open named it, and what it showed of it */
@@ -602,7 +602,7 @@ final class TwoPeopleTest extends TestCase
         }
         $as = $this->press();
         // A press that planned something may arrive again whenever. One that found nothing to plan made no set, so a late copy of it is a new press.
-        $this->does('plans to take it off the Website', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'pages/' . self::KURS . '/offline', ['as' => $as, 'start' => self::clock($start), 'end' => $end === null ? null : self::clock($end)]), $plans ? static fn (): mixed => null : null);
+        $this->does('plans to take it off the Website', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'pages/' . self::KURS . '/offline', ['as' => $as, 'start' => self::clock($start), 'end' => $end === null ? null : self::clock($end)]), $plans ? static fn (): mixed => null : null, $as);
     }
 
     /** The Page goes and comes back, and with it what the other has open on it. */
@@ -717,7 +717,11 @@ final class TwoPeopleTest extends TestCase
         if ($this->sent === []) {
             return;
         }
-        [$what, $send, $same, $first] = $this->one($this->sent);
+        [$what, $send, $same, $first, $press] = $this->one($this->sent);
+        // A press is told by the set it made. One whose plan was taken back and typed away since left none, in the log or in `pending/`, so a late copy of it is a new press.
+        if ($press !== null && !in_array($press, $this->ids, true) && !in_array("$press.json", $this->pendingFiles(), true)) {
+            return;
+        }
         $this->story[] = "  again: $what";
         $answer = $send();
         self::assertContains($answer['status'], self::NOTHING, "$what, sent again: {$answer['body']}");
@@ -845,9 +849,10 @@ final class TwoPeopleTest extends TestCase
      * @param list<int> $again what it may answer when it is sent again
      * @param \Closure(): Answer $send
      * @param ?\Closure(array<mixed>): mixed $same what of its answer a later arrival is told again; with it, the request may arrive again at any time and changes nothing then
+     * @param ?string $press the ID its press gave the set it makes
      * @return Answer
      */
-    private function does(string $what, TwoPeopleModel $next, array $statuses, array $again, \Closure $send, ?\Closure $same = null): array
+    private function does(string $what, TwoPeopleModel $next, array $statuses, array $again, \Closure $send, ?\Closure $same = null, ?string $press = null): array
     {
         $this->story[] = "  $what";
         $answer = $this->sendTo($send);
@@ -865,7 +870,7 @@ final class TwoPeopleTest extends TestCase
         $this->look($what);
         // What was refused is not done, so a late copy of it is as good as asked anew.
         if ($same !== null && $answer['status'] < 300) {
-            $this->sent[] = [$what, $send, $same, $same(self::body($answer))];
+            $this->sent[] = [$what, $send, $same, $same(self::body($answer)), $press];
         }
 
         return $answer;
