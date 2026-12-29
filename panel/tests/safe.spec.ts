@@ -209,5 +209,65 @@ for (const width of [1440, 390]) {
       await expect(then.locator("[data-only-now]").filter({ hasText: "Ole Brandt" })).toHaveCount(0)
       await shot(page, "verlauf-wer-dazukam", width)
     })
+
+    test("a tab puts online only what it showed: what another tab wrote about the same photo makes it look again first", async ({ page, site }) => {
+      const form = (tab: Page) => tab.getByRole("region", { name: "Formular" })
+      const description = (tab: Page) => form(tab).getByRole("textbox", { name: /^Beschreibung/ })
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      await form(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Herbstfest")
+      await expect(status(page)).toContainText("Gespeichert")
+      // In another tab, on another Page that shows the same photo, the person begins a new description.
+      const other = await page.context().newPage()
+      await other.goto(`${site.url}/panel/`)
+      await expect(places(other)).toBeVisible()
+      await openPage(other, "Über die Backstube")
+      await other.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 1:/ }).click()
+      await description(other).fill("Noch nicht fertig")
+      await expect(status(other)).toContainText("Gespeichert")
+      await page.bringToFront()
+      await expect(description(page), "The first tab shows the photo as it is online.").toHaveValue("Ein Laib Brot")
+
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+
+      await expect(page.getByText("In einem anderen Tab wurde inzwischen etwas zu einem Foto oder Dokument dieser Seite gespeichert.")).toBeVisible()
+      await expect(description(page), "Now it shows what is new.").toHaveValue("Noch nicht fertig")
+      await shot(page, "anderer-tab-foto", width)
+      const visitor = async () => await (await page.request.get(`${site.url}/backstube/`)).text()
+      expect(await visitor(), "Nothing went online that the tab had not shown.").not.toContain("Noch nicht fertig")
+      expect(await (await page.request.get(`${site.url}/termine/brotbackkurs/`)).text()).not.toContain("Herbstfest")
+
+      await publish(page)
+      expect(await visitor(), "Pressed again with all of it in view, all of it goes.").toContain("Noch nicht fertig")
+    })
+
+    test("choosing a photo again that got a description elsewhere meanwhile puts that description on the form", async ({ page, site }) => {
+      const form = page.getByRole("region", { name: "Formular" })
+      const description = form.getByRole("textbox", { name: /^Beschreibung/ })
+      const image = form.getByRole("group", { name: "Bild (Pflichtfeld)" })
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      await form.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Herbstfest")
+      await image.locator('input[type="file"]').setInputFiles(await site.photo("Schulhof.jpg", 900, 600))
+      await expect(image).toContainText("Schulhof")
+      await expect(status(page)).toContainText("Gespeichert")
+      // In the same tab, on the other Page that shows the first photo, the person begins a description of it.
+      await page.goto(`${site.url}/panel/#/seiten/pg_01JFQ9ABSCHN1TTE0000000000`)
+      await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 1:/ }).click()
+      await page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: /^Beschreibung/ }).fill("Arbeitsfassung der Fotogruppe")
+      await expect(status(page)).toContainText("Gespeichert")
+      await page.goto(`${site.url}/panel/#/seiten/${KURS}`)
+      await expect(image).toContainText("Schulhof")
+
+      await image.getByRole("button", { name: "Aus den Fotos wählen" }).click()
+      await image.getByRole("radio", { name: "Ein Laib Brot" }).click()
+
+      await expect(page.getByText("Zu einem Foto oder Dokument dieser Seite hast du schon etwas geschrieben, das noch nicht online ist.")).toBeVisible()
+      await expect(description, "The form shows what would go online with it.").toHaveValue("Arbeitsfassung der Fotogruppe")
+      await shot(page, "foto-mit-entwurf", width)
+      expect(await (await page.request.get(`${site.url}/backstube/`)).text()).not.toContain("Arbeitsfassung der Fotogruppe")
+      await publish(page)
+      expect(await (await page.request.get(`${site.url}/backstube/`)).text()).toContain("Arbeitsfassung der Fotogruppe")
+    })
   })
 }

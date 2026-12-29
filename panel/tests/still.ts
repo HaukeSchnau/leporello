@@ -13,6 +13,8 @@ interface Watch {
   readonly begin: () => void
   readonly end: () => ReadonlyArray<Moved & { readonly below: boolean }>
   readonly flying: () => number
+  /** Whether something still glides to its place, such as the card of a Page that opens. What follows the scrolling, such as a shade, always runs. */
+  readonly gliding: () => boolean
 }
 
 declare global {
@@ -107,16 +109,17 @@ const install = () => {
       return seen.filter(({ by }) => Math.max(Math.abs(by[0]), Math.abs(by[1])) >= 0.5).map(({ what, by, box }) => ({ what, by: [Math.round(by[0] * 10) / 10, Math.round(by[1] * 10) / 10], below: box.top > hand }))
     },
     flying: () => flying,
+    gliding: () => document.getAnimations().some((it) => it.timeline === document.timeline && it.playState === "running" && it.effect?.getComputedTiming().endTime !== Number.POSITIVE_INFINITY),
   }
 }
 
 export const watch = (page: Page) => page.addInitScript(install)
 
-/** Waits until nothing is on its way: no request, no font, no save that is due, no press that isn't over. */
+/** Waits until nothing is on its way: no request, no font, nothing that glides, no save that is due, no press that isn't over. */
 export const settle = (page: Page) =>
   page.waitForFunction(() => {
     const now = window as unknown as { quiet?: number }
-    const isBusy = window.stillness.flying() > 0 || document.fonts.status === "loading" || /Wird gespeichert|Wird veröffentlicht|wird geladen|werden geladen/.test(document.body.innerText) || document.querySelector("[aria-busy=true], [data-busy]") !== null
+    const isBusy = window.stillness.flying() > 0 || window.stillness.gliding() || document.fonts.status === "loading" || /Wird gespeichert|Wird veröffentlicht|wird geladen|werden geladen/.test(document.body.innerText) || document.querySelector("[aria-busy=true], [data-busy]") !== null
     if (isBusy) now.quiet = undefined
     // Long enough for what follows a press in a task of its own, such as the next frame's render.
     else now.quiet ??= performance.now()

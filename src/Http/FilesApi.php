@@ -9,13 +9,11 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\FileDeletion;
-use Leporello\Changes\History;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
-use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Schema\Site;
@@ -169,16 +167,6 @@ final readonly class FilesApi
             return PanelApi::json(400, ['error' => 'changes ist eine Liste von {file, field, before, after}.']);
         }
         $answer = $this->publish->now($changes, $this->author);
-        if ($answer['result'] === 'conflicted') {
-            $library = Library::of($this->site);
-            $isThere = array_filter($changes, static fn (FieldChange $change): bool => !Json::equal($library->get($change->page)?->field($change->field), $change->after)) === [];
-            $history = new History($this->site, $this->publish);
-            $last = $isThere ? $history->set($history->of($changes[0]->page)[0] ?? 0) : null;
-            if ($last !== null) {
-                // Asked again after a lost answer.
-                return PanelApi::json(200, ['result' => 'already', 'id' => $last->id]);
-            }
-        }
 
         return $answer['result'] === 'conflicted'
             ? PanelApi::json(409, ['error' => 'Jemand hat eines dieser Fotos inzwischen geändert. Lade die Seite neu und sieh dir die neue Fassung an.', 'code' => 'photosMoved'])

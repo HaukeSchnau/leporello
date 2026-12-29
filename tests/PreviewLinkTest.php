@@ -60,6 +60,30 @@ final class PreviewLinkTest extends TestCase
         self::assertStringNotContainsString(self::BANNER, $live['body']);
     }
 
+    public function testALinkShowsThePageWithAllThePersonHasOpenOnItAlsoWhenThatIsAboutItsPhotoAlone(): void
+    {
+        $photo = 'md_01JFQB00000000000000000000';
+        $draft = 'pages/' . self::KURS . '/change-set';
+        $saved = $this->api('PUT', $draft, ['rev' => 0, 'changes' => [['page' => $photo, 'field' => 'alt', 'after' => 'Bitte Korrektur lesen']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+
+        $link = $this->createLink();
+
+        $landing = $this->get(self::pathOf($link['url']));
+        self::assertSame(self::KURS_URL, $landing['headers']['location'] ?? null, 'It opens the Page, though the draft is one of its photo.');
+        $cookie = self::previewCookie($landing);
+        self::assertStringContainsString('alt="Bitte Korrektur lesen"', $this->get('/backstube/', ['Cookie' => $cookie])['body'], 'Every Page that shows the photo has it in the preview.');
+
+        // The person writes on: the link shows what they have open on the Page now, and stays the Page's.
+        self::assertSame(200, $this->autosave(1, ['title' => 'Brotbackkurs am Hafen'])['status']);
+        self::assertStringContainsString('<title>Brotbackkurs am Hafen</title>', $this->get(self::KURS_URL, ['Cookie' => $cookie])['body']);
+        self::assertStringContainsString('alt="Bitte Korrektur lesen"', $this->get('/backstube/', ['Cookie' => $cookie])['body']);
+        self::assertSame([$link['id']], array_column(self::links($this->api('GET', 'pages/' . self::KURS . '/preview-links')), 'id'));
+        self::assertSame([], self::links($this->api('GET', 'pages/pg_01JFQ9ABSCHN1TTE0000000000/preview-links')), 'Another Page that shows the photo has no link.');
+        self::assertSame(200, $this->api('DELETE', 'pages/' . self::KURS . '/preview-links/' . $link['id'])['status']);
+        self::assertSame(404, $this->get(self::pathOf($link['url']))['status']);
+    }
+
     public function testEveryPageShowsTheDraftWhereItNamesThePage(): void
     {
         $saved = $this->api('PUT', 'pages/' . self::KONTAKT . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Schreib uns']]]);

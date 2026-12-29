@@ -17,9 +17,9 @@ use Leporello\SiteFiles;
  * the last two leaves the ID, and the library says whether the file made it. `alone` comes from another request, one that
  * puts the person's files online while this one is still under way: nobody comes for it any more.
  *
- * With `stored` stands the answer, so a file sent again under its key gets that one and does nothing: by now the person
- * may have sent another one after it, which the old one must not take the place of. For one that died before its
- * answer, `exchanges` says which version it was about to choose in place of which, and so whether it did.
+ * `stored` is what counts. A new version writes it in one step with the person's draft (Pending), so a file sent again
+ * under its key does nothing, whatever the person chose, published or discarded since. With it stands the answer, for
+ * as long as nothing was erased: it may name what an erasure took away, so that goes and the bare word stays.
  */
 final readonly class Receipts
 {
@@ -29,7 +29,6 @@ final readonly class Receipts
     private const string BEGUN = 'begun';
     private const string ALONE = 'alone';
     private const string STORED = 'stored';
-    private const string EXCHANGES = 'exchanges';
 
     private string $folder;
 
@@ -49,9 +48,11 @@ final readonly class Receipts
      *
      * @param \Closure(\Closure(string): void): array{int, string, array<string, string>} $answer gets what notes
      *     the file's ID, for just before it is stored, and gives the response
+     * @param ?\Closure(): array{int, string, array<string, string>} $done what to say to one that is stored and whose
+     *     answer is gone; without it the upload runs again, which a file the library knows by its bytes may
      * @return array{int, string, array<string, string>}
      */
-    public function during(string $key, \Closure $answer): array
+    public function during(string $key, \Closure $answer, ?\Closure $done = null): array
     {
         foreach (glob("$this->folder/*") ?: [] as $old) {
             if (@filemtime($old) < time() - self::KEPT_DAYS * 86400) {
@@ -61,7 +62,8 @@ final readonly class Receipts
         $receipt = fopen("$this->folder/$key", 'a+') ?: throw new \RuntimeException("Could not open storage/state/uploads/$key.");
         flock($receipt, LOCK_EX);
         try {
-            $before = $this->answerIn((string) stream_get_contents($receipt, offset: 0));
+            $lines = (string) stream_get_contents($receipt, offset: 0);
+            $before = $this->answerIn($lines) ?? ($done !== null && $this->isStored($lines) ? $done() : null);
             if ($before !== null) {
                 return $before;
             }
@@ -82,6 +84,20 @@ final readonly class Receipts
     }
 
     /**
+     * Notes that the upload $key of $author is done. Pending calls it as part of the step that writes what the upload
+     * changed, so the two hold together, and again when it finishes what a dead request left.
+     *
+     * @param string $site the Site's folder
+     */
+    public static function done(string $site, string $key, string $author): void
+    {
+        $path = "$site/storage/state/uploads/$key";
+        if (!in_array("$author " . self::STORED, explode("\n", (string) @file_get_contents($path)), true)) {
+            file_put_contents($path, "$author " . self::STORED . "\n", FILE_APPEND);
+        }
+    }
+
+    /**
      * Whether the server stored the file of $key, once it is done with it.
      *
      * @param \Closure(string): bool $holds whether the library, or a set that waits, has the file with an ID
@@ -97,7 +113,7 @@ final readonly class Receipts
         fclose($receipt);
         foreach ($lines as $line) {
             [$author, $what] = [...explode(' ', $line, 2), ''];
-            if ($author === $this->author && !in_array($what, [self::BEGUN, self::ALONE], true) && (self::is($what, self::STORED) || (!self::is($what, self::EXCHANGES) && $holds($what)))) {
+            if ($author === $this->author && !in_array($what, [self::BEGUN, self::ALONE], true) && (self::is($what, self::STORED) || $holds($what))) {
                 return true;
             }
         }
@@ -105,12 +121,14 @@ final readonly class Receipts
         return false;
     }
 
-    /** Deletes every receipt that holds an answer. The panel of an upload that long done has it already. */
+    /** Takes the answer out of every receipt, since it may name what was erased. That the upload is done stays. */
     public static function forgetAnswers(SiteFiles $site): void
     {
         foreach (glob($site->storagePath('state/uploads') . '/*') ?: [] as $path) {
-            if (str_contains((string) @file_get_contents($path), ' ' . self::STORED . ' ')) {
-                @unlink($path);
+            $lines = (string) @file_get_contents($path);
+            $bare = preg_replace('/^(\S+ ' . self::STORED . ') .*$/m', '$1', $lines);
+            if ($bare !== $lines) {
+                file_put_contents($path, $bare, LOCK_EX);
             }
         }
     }
@@ -129,32 +147,14 @@ final readonly class Receipts
         return null;
     }
 
+    private function isStored(string $lines): bool
+    {
+        return array_filter(explode("\n", $lines), fn (string $line): bool => self::is($line, "$this->author " . self::STORED)) !== [];
+    }
+
     private static function is(string $what, string $word): bool
     {
         return $what === $word || str_starts_with($what, "$word ");
-    }
-
-    /**
-     * Whether the upload under way with $key is to choose the version $name now, where the draft has $now. It is not
-     * when it did so before it died, which the draft shows by another version than the one from before.
-     *
-     * @param \Closure(string): void $note
-     * @param ?string $now null when the draft exchanges none
-     */
-    public function mayExchange(string $key, string $name, ?string $now, \Closure $note): bool
-    {
-        $begun = null;
-        foreach (explode("\n", (string) @file_get_contents("$this->folder/$key")) as $line) {
-            $start = "$this->author " . self::EXCHANGES . " $name ";
-            $begun = str_starts_with($line, $start) ? substr($line, strlen($start)) : $begun;
-        }
-        $now ??= '-';
-        if ($begun !== null && $begun !== $now) {
-            return false;
-        }
-        $note(self::EXCHANGES . " $name $now");
-
-        return true;
     }
 
     /**

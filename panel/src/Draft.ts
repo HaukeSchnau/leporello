@@ -9,8 +9,9 @@ import { Sections } from "./Sections.ts"
 // The draft holds one value per key. A key is a top-level Field, `$path` for the Page's place in the
 // URL tree, `$page` for the whole Page or `$media` for the whole file (null deletes it), `$file` for a
 // file's version, `<lang>:<path>` for a Translation, such as `en:inhalt/se_…/titel`, or for a slug in
-// another language (`en:$slug`), or `<md_ ID>/<field>` for a change on a media file the Page's set changes too, such
-// as `md_…/$media` for deleting a file only that Page used.
+// another language (`en:$slug`), or `<md_ ID>/<field>` for a change on a media file: `md_…/alt` for what the person
+// says on the Page about a file it shows, which the server keeps as their draft of that file, or `md_…/$media` for
+// deleting a file only that Page used, which goes with the Page.
 //
 // A sections Field is a stack: the draft holds its Sections as one value, as it holds a list, while
 // the Change set holds it path by path (Sections.ts). The draft composes those paths into the value
@@ -37,6 +38,8 @@ export interface Change {
 export interface ChangeSet {
   readonly id: string
   readonly rev: number
+  /** The `rev` of each further draft it is shown together with, by ID. */
+  readonly with?: Readonly<Record<string, number>>
   readonly changes: ReadonlyArray<Change>
 }
 
@@ -68,6 +71,8 @@ export interface Draft {
   /** The server's set as the draft last saw it: its ID, null for none, and its `rev`. */
   readonly changeSet: string | null
   readonly rev: number
+  /** The `rev` of each further draft the server showed together with it, by ID: what the person wrote about the files a Page shows. */
+  readonly with: Readonly<Record<string, number>>
   /** The `after` of each key the server's set holds. */
   readonly saved: Values
   /** Changes in the set that the draft has no key for, such as Translations. Autosave sends them back as they are. */
@@ -80,10 +85,11 @@ export interface Draft {
   readonly behind: boolean
 }
 
-/** An autosave. It names the set it builds on, because each set counts its `rev` from 1. */
+/** An autosave. It names all the tab saw of the draft it builds on: the set, because each set counts its `rev` from 1, and each further one shown with it. */
 export interface Request {
   readonly changeSet: string | null
   readonly rev: number
+  readonly with: Readonly<Record<string, number>>
   readonly changes: ReadonlyArray<Sent>
 }
 
@@ -129,7 +135,7 @@ export const make = (options: {
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
   const stacks = Object.fromEntries((options.stacks ?? []).map((key) => [key, options.live[key] ?? null]))
-  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks, begun: {}, behind: false }
+  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, with: {}, saved: {}, kept: [], stacks, begun: {}, behind: false }
   return { ...synced(draft, options.changeSet, true), behind: options.behind === true }
 }
 
@@ -181,6 +187,7 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
     values: adopt ? { ...adopted, ...Object.fromEntries(along.map((change) => [keyOf(change), change.before])) } : draft.values,
     changeSet: changeSet?.id ?? null,
     rev: changeSet?.rev ?? 0,
+    with: changeSet?.with ?? {},
     saved,
     kept: changes.filter((change) => !(keyOf(change) in draft.before) && stackOf(draft, change) === undefined),
   }
@@ -357,14 +364,20 @@ export const valueAt = (draft: Draft, field: string, lang?: string, page?: strin
   return draft.kept.find((change) => keyOf(change) === at)?.after
 }
 
+/**
+ * Whether the Page shows the media file a key is about, as `value` has its own keys. What is said about a photo the
+ * Page shows no more is the draft of the photo and none of the Page's business: it is neither sent nor missed.
+ */
+const showsFileAt = (draft: Draft, key: string, value: (key: string) => unknown): boolean =>
+  Object.keys(draft.before).some((own) => !own.startsWith("$") && !isOther(own) && shows(value(own), key.slice(0, key.indexOf("/"))))
+
 /** What the server doesn't hold yet: each key whose value differs from what it last saved. */
 export const unsaved = (draft: Draft): Unsaved => {
   const translated = following((key) => draft.values[key])
-  const sent = new Set(changesOf(draft).map(keyOf))
-  const at = (key: string) => (isFileField(key) && !sent.has(key) ? draft.before[key] : meant(draft, key, translated(key)))
+  const at = (key: string) => meant(draft, key, translated(key))
   const values = Object.fromEntries(
     Object.keys(draft.values)
-      .filter((key) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key]))
+      .filter((key) => !(isFileField(key) && !showsFileAt(draft, key, (own) => draft.values[own])) && !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key]))
       .map((key) => [key, meant(draft, key)]),
   )
   const keys = Object.keys(values)
@@ -470,6 +483,7 @@ export const published = (draft: Draft, live: Draft): Draft => ({
   stacks: Object.fromEntries(Object.keys(draft.stacks).map((stack) => [stack, stack in live.saved ? live.saved[stack] : live.before[stack]])),
   changeSet: null,
   rev: 0,
+  with: {},
   saved: {},
   kept: [],
   behind: false,
@@ -477,7 +491,7 @@ export const published = (draft: Draft, live: Draft): Draft => ({
 
 /** The draft once its set waits in the schedule: what was edited since is a new draft on the live values. */
 export const scheduled = (draft: Draft): Draft =>
-  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], behind: false }, unsaved(draft))
+  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, with: {}, saved: {}, kept: [], behind: false }, unsaved(draft))
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {
@@ -506,26 +520,33 @@ export interface Sent {
  * stack is taken apart path by path, and a Section or list item that goes takes its Translations along.
  * A media file's Field goes along only while the Page shows the file: what it says about a photo that the
  * person let go of is nothing of the Page's.
+ *
+ * With `since`, what the server last held at each key, these are the changes to send: of a media file's Fields
+ * only those the person changed since, one that is back at its `before` too, which takes it out of the draft there.
+ * The server sets them in the person's draft of the file and leaves the rest of it, so a tab never sends back what
+ * another one wrote there meanwhile.
  */
-export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
+export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key], since?: (key: string) => unknown): ReadonlyArray<Sent> => {
   // A deleted record changes no Field: only its `$page` and `$path`, or `$media`, go out, and the files deleted with a Page.
   if (deletes(draft))
     return Object.keys(draft.before)
       .filter((key) => (key === "$page" || key === "$path" || key === "$media" || (isOther(key) && !isFileField(key))) && !equal(value(key), draft.before[key]))
       .map((key) => ({ ...target(key), before: draft.before[key], after: value(key) }))
   const at = following(value)
+  const from = (key: string) => (since !== undefined && isFileField(key) ? since(key) : draft.before[key])
   const changed = Object.keys(draft.before)
-    .filter((key) => !(key in draft.stacks) && !equal(at(key), draft.before[key]))
+    .filter((key) => !(key in draft.stacks) && !equal(at(key), from(key)))
     .map((key) => ({ ...target(key), before: draft.before[key], after: at(key) }))
   const paths = Object.keys(draft.stacks).flatMap((stack) =>
     Sections.changes(stack, draft.before[stack], meant(draft, stack, value(stack)), equal).map(({ field, after }) => ({ field, before: Sections.read(stack, draft.before[stack], field), after })),
   )
   const isPlain = (change: Sent) => change.lang === undefined
   const isOwn = (change: Sent) => change.page === undefined
-  const goes = (change: Sent) =>
-    change.page === undefined || !isFileField(keyOf(change)) || Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? ""))
+  const goes = (change: Sent) => change.page === undefined || !isFileField(keyOf(change)) || showsFileAt(draft, keyOf(change), value)
   const onFiles = changed.filter((change) => !isOwn(change) && goes(change))
-  return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, before, after }) => ({ page, field, lang, before, after }))]
+  // What the draft of a file holds besides, such as a caption written in the library, is not this tab's to send.
+  const kept = since === undefined ? draft.kept : draft.kept.filter((change) => change.page === undefined)
+  return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change) && isOwn(change)), ...kept.map(({ page, field, lang, before, after }) => ({ page, field, lang, before, after }))]
 }
 
 /** Whether the draft brings the media file onto the Page: one of its own changes shows it. */
@@ -538,18 +559,61 @@ export const count = (draft: Draft): number => changesOf(draft).length
 export const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
   a.length === b.length && a.every((change) => b.some((other) => keyOf(other) === keyOf(change) && equal(other.after, change.after)))
 
-/** The server's set as the draft last saw it, as every request that builds on it names it. */
-export const seen = ({ changeSet, rev }: Draft): Pick<Request, "changeSet" | "rev"> => ({ changeSet, rev })
+/** All the draft last saw of the server's, as every request that builds on it names it. */
+export const seen = ({ changeSet, rev, with: others }: Draft): Pick<Request, "changeSet" | "rev" | "with"> => ({ changeSet, rev, with: others })
+
+/**
+ * What the form holds, for a press that takes the draft out of the person's hands: publishing, planning, discarding.
+ * The server puts nothing online that is not in this list, whatever the draft has heard of since it was read.
+ */
+export const held = (draft: Draft): Pick<Request, "changeSet" | "rev" | "changes"> => {
+  const shown = changesOf(draft)
+  // What the server's set says about a file stays in the list with the value the draft has for it, also where an update took away the Field that showed the file.
+  const besides = Object.keys(draft.saved)
+    .filter((key) => isFileField(key) && !equal(draft.values[key], draft.before[key]) && !shown.some((change) => keyOf(change) === key))
+    .map((key) => ({ ...target(key), before: draft.before[key], after: draft.values[key] }))
+  return { changeSet: draft.changeSet, rev: draft.rev, changes: [...shown, ...besides] }
+}
+
+/**
+ * Whether the server's set says something about a file that the draft neither sent nor knew: the person wrote it
+ * elsewhere, about a photo this Page has only now come to show. The form has to show it before anything goes on.
+ */
+export const heardOf = (draft: Draft, changeSet: ChangeSet | null, sent: Request): boolean =>
+  (changeSet?.changes ?? []).some((change) => {
+    const key = keyOf(change)
+    const knew = key in draft.saved ? draft.saved[key] : draft.kept.find((kept) => keyOf(kept) === key)?.after
+    return change.page !== undefined && !sent.changes.some((own) => keyOf(own) === key) && !equal(knew, change.after)
+  })
+
+/**
+ * Whether the server's set says at each place of `unsaved` what it said there when the person typed. Then their words
+ * go back without a question. Where it says something else by now, such as what they saved in another tab since, both
+ * are offered. What is online at a place is another matter: that moved is a conflict, which the draft shows.
+ */
+export const standsAsTyped = (opened: Draft, unsaved: Unsaved): boolean =>
+  Object.keys(unsaved.values).every((key) => {
+    const kept = opened.kept.find((change) => keyOf(change) === key)
+    const [says, said] = [key in opened.saved || kept !== undefined, key in unsaved.saved]
+    return says === said && (!says || same(key, unsaved.saved[key], key in opened.saved ? opened.saved[key] : kept?.after))
+  })
+
+const NEVER = Symbol("never held")
 
 /**
  * The autosave for the draft, or null when the server already holds it. A key whose value its
  * schema rejects sends what the server last saved for it, because the server refuses an invalid set.
+ * `onTheirWay` are the changes of an autosave the server has not answered: what that says about a file goes out again
+ * as it is now, since nobody knows whether the server took it.
  */
-export const request = (draft: Draft, isValid: (key: string, value: unknown) => boolean): Request | null => {
+export const request = (draft: Draft, isValid: (key: string, value: unknown) => boolean, onTheirWay: ReadonlyArray<Sent> = []): Request | null => {
   const held = (key: string) => (key in draft.saved ? draft.saved[key] : draft.before[key])
-  const changes = changesOf(draft, (key) => (isValid(key, meant(draft, key)) ? draft.values[key] : held(key)))
+  const unheard = new Set(onTheirWay.map(keyOf))
+  // A key that is back at its `before` asks for nothing, so it always goes out: that is how a change leaves the draft of a file.
+  const sendable = (key: string) => isValid(key, meant(draft, key)) || equal(draft.values[key], draft.before[key])
+  const changes = changesOf(draft, (key) => (sendable(key) ? draft.values[key] : held(key)), (key) => (unheard.has(key) ? NEVER : held(key)))
   // Deleting drops the changes the draft has no key for, so the server must hear of it.
-  if (!draft.behind && sameChanges(changes, changesOf(draft, held)) && !(deletes(draft) && draft.kept.length > 0)) return null
+  if (!draft.behind && sameChanges(changes, changesOf(draft, held, held)) && !(deletes(draft) && draft.kept.length > 0)) return null
   return { ...seen(draft), changes }
 }
 

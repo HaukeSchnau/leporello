@@ -113,7 +113,7 @@ final readonly class ProposalApi
             ['POST', 'reject', 2] => $this->reject($request, $id, $by),
             ['POST', 'resolve', 2] => $this->resolve($request, $id),
             ['POST', 'preview-links', 2] => $this->createLink($found[0], $by),
-            ['DELETE', 'preview-links', 3] => PreviewLinks::of($this->site)->revoke($id, $parts[2])
+            ['DELETE', 'preview-links', 3] => PreviewLinks::of($this->site)->revoke($parts[2], $id)
                 ? $this->links($found[0])
                 : PanelApi::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']),
             default => PanelApi::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
@@ -267,7 +267,7 @@ final readonly class ProposalApi
         $labels = array_column(Proposal::ofChangeSet($this->schema, new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp")), $set)->shown(), 'label');
         $moved = [];
         foreach ($open ? $this->sets->moved($set) : [] as $change) {
-            $moved[self::at($change['page'] ?? (string) $set->record(), $change['field'], $change['lang'] ?? null)] = $change['now'];
+            $moved[self::at($change['page'], $change['field'], $change['lang'] ?? null)] = $change['now'];
         }
         $changes = [];
         foreach ($set->changes as $i => $change) {

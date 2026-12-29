@@ -156,7 +156,7 @@ final readonly class Trash
             $set = $this->reverting($item, $changes, $author);
             $back = ['result' => 'live', 'record' => $record, 'path' => $target, 'status' => $page->status, 'gone' => $gone, 'count' => count($placed)];
             if ($way === 'draft') {
-                if ($this->sets->of($author, $page->id) !== null) {
+                if ($this->sets->own($author, $page->id) !== null) {
                     return ['result' => 'cannot', 'code' => 'draftExists', 'offers' => []];
                 }
                 $draft = $this->draftOf($author, array_values(array_filter($changes, static fn (FieldChange $change): bool => $change->page === $page->id)));
@@ -328,7 +328,7 @@ final readonly class Trash
     {
         $deletion = $item['set']->withChanges(array_map(static fn (FieldChange $change): FieldChange => $change->inverse(), $changes));
 
-        return ChangeSet::revertOf($deletion, Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now());
+        return ChangeSet::revertOf($deletion, $this->publish->newId(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now());
     }
 
     private static function file(MediaFile $file): FieldChange

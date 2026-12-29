@@ -16,6 +16,9 @@ use Leporello\TestHooks;
  * An editor has one draft per record, so a draft that meets one takes in what the other changes elsewhere. Where both
  * changed the same, neither is overwritten: that part stays the colleague's draft. A colleague who loses a draft keeps
  * the record of it under its old ID for 30 days, which tells them, and tells a tab they still have open.
+ *
+ * A draft is of one record, so what a colleague wrote about a photo is taken over at the photo, and stays theirs when
+ * someone takes their draft of a Page that shows it.
  */
 final readonly class Takeover
 {
@@ -23,10 +26,10 @@ final readonly class Takeover
 
     /**
      * Makes the draft $id the draft of $author, with the preview links to it. Asked again after a lost answer, it says
-     * that it is.
+     * that it is, and what the colleague has left of it now.
      *
-     * @return array{result: 'taken', id: string, record: string, from: string, left: ?ChangeSet}|array{result: 'gone'|'same'|'unfit'}
-     *     `left` is what stays with the colleague; `same` when that is all of it, `unfit` when the two make no sound draft together
+     * @return array{result: 'taken', record: string, from: string, left: ?ChangeSet}|array{result: 'gone'|'same'|'unfit'}
+     *     `left` is what stays with the colleague, under an ID made of $id; `same` when that is all of it, `unfit` when the two make no sound draft together
      */
     public function __invoke(string $author, string $id): array
     {
@@ -34,15 +37,16 @@ final readonly class Takeover
             $draft = $this->sets->draft($id);
             $record = $draft?->record();
             if ($draft === null || $record === null) {
-                $taken = $this->sets->takenBefore($id, $author);
+                $taken = $this->sets->taken($id, $author);
+                $left = $taken === null ? null : $this->sets->draft(Ids::from($id, 'left'));
 
-                return $taken === null ? ['result' => 'gone'] : ['result' => 'taken', 'id' => $taken[1]->id, 'record' => (string) $taken[1]->record(), 'from' => $taken[0], 'left' => null];
+                return $taken === null ? ['result' => 'gone'] : ['result' => 'taken', 'record' => (string) $taken->record(), 'from' => $taken->author, 'left' => $left?->author === $taken->author ? $left : null];
             }
             $this->publish->demand($draft->changes);
             if ($draft->author === $author) {
-                return ['result' => 'taken', 'id' => $id, 'record' => $record, 'from' => $author, 'left' => null];
+                return ['result' => 'taken', 'record' => $record, 'from' => $author, 'left' => null];
             }
-            $own = $this->sets->of($author, $record);
+            $own = $this->sets->own($author, $record);
             if ($own === null) {
                 $next = $draft->handedTo(Ids::newChangeSet(), $author, TestHooks::now());
                 $left = [];
@@ -56,10 +60,10 @@ final readonly class Takeover
                 }
                 $next = $own->edited($changes, TestHooks::now())->with($draft);
             }
-            $rest = $left === [] ? null : $draft->leftWith(Ids::newChangeSet(), $left);
+            $rest = $left === [] ? null : $draft->leftWith(Ids::from($id, 'left'), $left);
             $this->publish->pending()->together([$next, ...($rest === null ? [] : [$rest]), $draft->takenBy($author, TestHooks::now())], follow: [$id, $next->id]);
 
-            return ['result' => 'taken', 'id' => $next->id, 'record' => $record, 'from' => $draft->author, 'left' => $rest];
+            return ['result' => 'taken', 'record' => $record, 'from' => $draft->author, 'left' => $rest];
         });
     }
 

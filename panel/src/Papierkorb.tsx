@@ -76,7 +76,7 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
     setProblem(null)
     setDone(null)
     await Attempt.run(
-      Api.restoreDraft({ csrf: session.csrf, page: draft.record, id: draft.id }),
+      Api.restoreDraft({ csrf: session.csrf, page: draft.record, id: draft.id, rev: draft.rev }),
       async () => {
         setDone({ record: draft.record, text: `Dein Entwurf „${draft.title ?? "Ohne Titel"}“ ist wieder da. Online ist davon noch nichts.` })
         await Promise.all([load(), Panel.refreshPages(registry)])

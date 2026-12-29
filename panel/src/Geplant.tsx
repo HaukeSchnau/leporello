@@ -161,7 +161,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
   const cancelEnd = () => move(entry.start, null).then(setProblem)
   const takeBack = () =>
     Attempt.run(
-      Api.takeBackScheduled({ csrf, id: entry.id }),
+      Api.takeBackScheduled({ csrf, id: entry.id, rev: entry.rev }),
       ({ record }) => {
         void Schedule.refresh(registry)
         void Panel.refreshPages(registry)

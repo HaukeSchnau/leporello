@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
-use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Render\UrlTree;
@@ -14,7 +13,8 @@ use Leporello\TestHooks;
 /**
  * Deletes a Page at once, with the files the person ticked, as one Change set. Like taking it off the Website it is no
  * draft: the person was asked, and means now. The Page then lies in the trash (Trash), and what they had begun to
- * write on it beside the drafts they discarded, so that both come back.
+ * write on it beside the drafts they discarded, so that both come back. Their draft goes in one step with the Page:
+ * when the Page stays, for whatever reason, so does the draft.
  *
  * @phpstan-import-type Answer from Publish
  */
@@ -35,7 +35,7 @@ final readonly class PageDeletion
     public function __invoke(string $author, string $id, array $files): array
     {
         $draft = null;
-        $answer = $this->publish->write(function () use ($author, $id, $files, &$draft): ChangeSet|array {
+        $answer = $this->publish->write(function () use ($author, $id, $files, &$draft): Together|array {
             $pages = new Pages($this->content, $this->files);
             $path = $pages->pathOf($id);
             if ($path === null) {
@@ -52,14 +52,12 @@ final readonly class PageDeletion
             foreach (array_filter(array_unique($files), $library->holds(...)) as $file) {
                 $changes[] = new FieldChange($file, '$media', null, $library->decoded($file), null);
             }
-            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->sets->head(), $changes);
-            if ($this->publish->refusal($set) === null) {
-                $draft = $this->sets->goesWithItsPage($author, $id);
-            }
+            $set = ChangeSet::editing($this->publish->newId(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->sets->head(), $changes);
+            $draft = $this->sets->own($author, $id);
 
-            return $set;
+            return new Together($set, put: $draft === null ? [] : [$draft->droppedByAuthor(TestHooks::now())], mayWait: false);
         });
 
-        return [$answer, $draft];
+        return [$answer, $answer['result'] === 'live' ? $draft?->id : null];
     }
 }

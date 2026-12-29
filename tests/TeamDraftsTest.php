@@ -106,7 +106,7 @@ final class TeamDraftsTest extends TestCase
         $this->publish(self::KURS, 1);
 
         self::assertSame(['Keller', 'Kurs am Hafen'], [$this->live('raum'), $this->live('title')]);
-        self::assertSame(404, $this->api('POST', "drafts/$theirs/take")['status']);
+        self::assertSame($taken, $this->take($theirs), 'Asked again, it is told the same, also once it is online.');
     }
 
     public function testTheHistoryNamesWhoWroteATakenDraftAndWhoPutItOnline(): void

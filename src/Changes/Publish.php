@@ -69,8 +69,9 @@ final readonly class Publish
      * @param ?\Closure(\Closure(): void): void $later runs the build of the search index, for a caller that answers first
      * @param ?Access $access what the person it publishes for may change, null when it publishes for nobody who is there
      * @param ?\Closure(string): ?Access $accessOf what the person behind an author may change now, null for what no person did
+     * @param ?string $as the ID that a person's press gave the set it makes (newId())
      */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null, private ?\Closure $accessOf = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null, private ?\Closure $accessOf = null, private ?string $as = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -119,7 +120,7 @@ final readonly class Publish
      */
     public static function of(SiteFiles $site, Site $schema, ?\Closure $later = null): self
     {
-        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access, accessOf: static fn (string $author): ?Access => Access::behind($site, $author));
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access, accessOf: static fn (string $author): ?Access => Access::behind($site, $author), as: $site->as);
     }
 
     /** For a caller that only asks, such as lost(): it creates no folder, so it works on Content nobody may write to. */
@@ -214,10 +215,44 @@ final readonly class Publish
     public function now(array $changes, string $author): array
     {
         return $this->hold(function () use ($changes, $author): array {
-            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
+            $set = ChangeSet::editing($this->newId(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
 
             return $this->onTheSpot(new Together($set), mayWait: false);
         });
+    }
+
+    /**
+     * The ID for the Change set that a person's press makes on the spot. The panel names it when the person presses,
+     * so the same request, arriving again however late, makes the same set, which madeBefore() then finds.
+     */
+    public function newId(): string
+    {
+        return $this->as ?? Ids::newChangeSet();
+    }
+
+    /**
+     * What the press that named the set $id made when it arrived before, under the Site lock: the set as it waits, or as
+     * it is in the log with its seq. It may be a colleague's by now, who took it back from the schedule. Null for an ID
+     * no press named, or one that arrives the first time.
+     *
+     * @return ?array{ChangeSet, ?int}
+     * @throws PressAgain when the log was pruned up to the time of the press, so it can't say
+     */
+    public function madeBefore(string $id): ?array
+    {
+        if ($id !== $this->as) {
+            return null;
+        }
+        // An ID holds the time of the press, give or take a day (PanelApi), so nothing went live under it before that.
+        $since = gmdate('Y-m-d\TH:i:s\Z', Ids::madeAt($id) - 86400);
+        $seq = $this->log->seqOf($id, $since);
+        $set = $seq === null ? $this->pending->get($id) : $this->log->changeSet($seq);
+        $oldest = $this->log->oldest();
+        if ($set === null && $oldest > 1 && $this->log->changeSet($oldest)?->appliedAt > $since) {
+            throw new PressAgain("The log no longer reaches back to the press $id.");
+        }
+
+        return $set === null ? null : [$set, $seq];
     }
 
     /**
@@ -230,6 +265,14 @@ final readonly class Publish
     private function onTheSpot(Together $what, bool $mayWait = true, bool $checkOnly = false): array
     {
         $this->demand($what->set->changes);
+        $before = $this->madeBefore($what->set->id);
+        if ($before !== null && $before[0]->author !== $what->set->author && $before[1] === null) {
+            throw new NotYours("The Change set {$what->set->id} is not {$what->set->author}'s to make.");
+        }
+        if ($before !== null) {
+            // The press arrived before: it is that entry, whatever happened to it since. Another press made something else under that ID, which stays.
+            return isset($before[1]) && $before[0]->changes == $what->set->changes ? ['result' => 'already', 'id' => $what->set->id, 'seq' => $before[1]] : ['result' => 'conflicted', 'id' => $what->set->id, 'conflicts' => []];
+        }
         $this->pending->publishes($what->set, $what->was, $what->put, $what->drop);
         try {
             $answer = $this->locked($what->set->id, checkOnly: $checkOnly);
@@ -258,7 +301,7 @@ final readonly class Publish
 
             return match (true) {
                 $made instanceof ChangeSet => $this->onTheSpot(new Together($made)),
-                $made instanceof Together => $this->onTheSpot($made),
+                $made instanceof Together => $this->onTheSpot($made, $made->mayWait),
                 default => $made,
             };
         });
@@ -671,8 +714,9 @@ final readonly class Publish
     }
 
     /**
-     * Step 2: finish the head if its pending file still exists, and then what a dead request began in `pending/`.
-     * The head only ever rolls forward.
+     * Step 2: finish the head if its pending file still exists, and then what a dead request began in `pending/`. The
+     * head only ever rolls forward. Before a person's request goes on, each draft from an older release gets one record
+     * (Pending::oneRecordEach()). What the CLI publishes by its ID goes online as it is written.
      *
      * @return bool whether there was a head to finish
      */
@@ -680,6 +724,9 @@ final readonly class Publish
     {
         $isUnfinished = $this->finishHead();
         $this->pending->settle();
+        if ($this->access !== null) {
+            $this->pending->oneRecordEach();
+        }
 
         return $isUnfinished;
     }

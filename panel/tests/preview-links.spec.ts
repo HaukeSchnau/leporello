@@ -30,7 +30,7 @@ for (const width of [390, 1440]) {
       await expect(status(page)).toContainText("Gespeichert")
       const show = share(page).getByRole("button", { name: "Jemandem zeigen" })
       await show.click()
-      await expect(share(page)).toContainText(/Kopiert\. Wer den Link hat, liest den Entwurf ohne Anmeldung, bis \d+\. [A-Zä][a-zä]+\./)
+      await expect(share(page)).toContainText(/Kopiert\. Wer den Link hat, liest den Entwurf ohne Anmeldung, immer so, wie er gerade ist, bis \d+\. [A-Zä][a-zä]+\./)
       await expect(share(page), "Nobody else is on the team who would find it without one.").not.toContainText("ohne Link")
       const copied = () => page.evaluate(() => navigator.clipboard.readText())
       const url = new URL(await copied())
@@ -81,6 +81,22 @@ for (const width of [390, 1440]) {
       await expect(link).toHaveValue(/\/_leporello\/vorschau\/lpv_/)
       await expect(link).toBeFocused()
       expect(await link.evaluate((box: HTMLInputElement) => box.value.slice(box.selectionStart ?? 0, box.selectionEnd ?? 0))).toBe(await link.inputValue())
+    })
+
+    test("a draft that is about the Page's photo alone can be shown to someone, and the link shows it", async ({ page, site, browser }) => {
+      await openKurs(page, site)
+      await page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: /^Beschreibung/ }).fill("Bitte Korrektur lesen")
+      await expect(status(page)).toContainText("Gespeichert")
+
+      await share(page).getByRole("button", { name: "Jemandem zeigen" }).click()
+
+      await expect(share(page)).toContainText("Wer den Link hat, liest den Entwurf ohne Anmeldung")
+      const url = new URL(await page.evaluate(() => navigator.clipboard.readText()))
+      const guest = await (await browser.newContext()).newPage()
+      await guest.goto(`${site.url}${url.pathname}`)
+      await expect(guest.getByText(BANNER)).toBeVisible()
+      await guest.goto(`${site.url}/backstube/`)
+      await expect(guest.getByAltText("Bitte Korrektur lesen")).toBeVisible()
     })
   })
 }

@@ -547,7 +547,7 @@ final class PanelApiTest extends TestCase
         self::assertSame(409, $publish['status'], $publish['body']);
         self::assertSame('conflicted', self::decode($publish['body'])['result']);
         self::assertStringContainsString('"title": "Brotbackkurs (ausgebucht)",', $this->read('content/termine/brotbackkurs/page.json'), 'Nothing applies.');
-        self::assertSame('conflicted', self::changeSet($this->api('GET', 'pages/' . self::KURS))['status'], 'The conflicted set is still the editor\'s to fix.');
+        self::assertSame(['editing', 1], [self::changeSet($this->api('GET', 'pages/' . self::KURS))['status'], self::changeSet($this->api('GET', 'pages/' . self::KURS))['rev']], 'The draft is the draft it was, for the editor to fix.');
         $kept = $this->autosave(self::KURS, 1, ['plaetze' => 10]);
         self::assertSame('editing', self::changeSet($kept)['status'], $kept['body']);
         self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2])['status']);
@@ -612,25 +612,17 @@ final class PanelApiTest extends TestCase
         self::assertSame([['field' => 'bild', 'code' => 'wrongKind', 'message' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus oder lade eine hoch.']], self::decode($response['body'])['problems']);
     }
 
-    public function testAConflictedSetGoesLiveOnlyOnceTheEditorSavesItAgain(): void
+    public function testADraftThatCouldNotGoOnlineGoesOnceNothingStandsInItsWay(): void
     {
         $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
         $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
         self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1])['status']);
+        self::assertNull($this->logEntry(2));
         $this->publishAsColleague(['title' => ['Brotbackkurs (ausgebucht)', 'Brotbackkurs']], 'cs_01JFQC011EGE00000000000001');
 
         $again = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
 
-        self::assertSame(409, $again['status'], 'Every before matches again, but a conflicted set never goes live: ' . $again['body']);
-        self::assertSame('conflicted', self::changeSet($again)['status']);
-        self::assertNull($this->logEntry(3));
-        self::assertStringContainsString('"title": "Brotbackkurs",', $this->read('content/termine/brotbackkurs/page.json'));
-
-        $saved = $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs am Hafen']);
-        self::assertSame('editing', self::changeSet($saved)['status'], 'Saving it is the editor resolving it.');
-        $publish = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2]);
-
-        self::assertSame(200, $publish['status'], $publish['body']);
+        self::assertSame(200, $again['status'], 'Every before matches again, and it is the draft it was: ' . $again['body']);
         self::assertStringContainsString('"title": "Brotbackkurs am Hafen",', $this->read('content/termine/brotbackkurs/page.json'));
     }
 

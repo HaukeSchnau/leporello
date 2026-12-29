@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\Receipts;
 use Leporello\TestHooks;
 
 /**
@@ -21,7 +23,10 @@ use Leporello\TestHooks;
  *
  * Every write runs under the Site lock. Reading needs none.
  *
- * @phpstan-type Plan array{publishes: ?string, was: ?ChangeSet, put: list<ChangeSet>, drop: list<string>, follow: ?array{string, string}}
+ * A plan may also say that an upload is done (Receipts). The draft it wrote and that note then hold together, so the
+ * same file sent again is known as done whatever became of the draft since.
+ *
+ * @phpstan-type Plan array{publishes: ?string, was: ?ChangeSet, put: list<ChangeSet>, drop: list<string>, follow: ?array{string, string}, done: ?array{string, string}}
  */
 final readonly class Pending
 {
@@ -106,16 +111,17 @@ final readonly class Pending
      * @param list<ChangeSet> $put
      * @param list<string> $drop IDs
      * @param ?array{string, string} $follow the draft that preview links show, and the one they are to show from now on
+     * @param ?array{string, string} $done the key of the upload that this is the end of, and who sent it
      */
-    public function together(array $put, array $drop = [], ?array $follow = null): void
+    public function together(array $put, array $drop = [], ?array $follow = null, ?array $done = null): void
     {
-        if (count($put) + count($drop) + ($follow === null ? 0 : 1) === 1) {
+        if ($follow === null && $done === null && count($put) + count($drop) <= 1) {
             array_map($this->put(...), $put);
             array_map($this->drop(...), $drop);
 
             return;
         }
-        $this->write(['publishes' => null, 'was' => null, 'put' => $put, 'drop' => $drop, 'follow' => $follow]);
+        $this->write(['publishes' => null, 'was' => null, 'put' => $put, 'drop' => $drop, 'follow' => $follow, 'done' => $done]);
         $this->settle();
     }
 
@@ -128,7 +134,7 @@ final readonly class Pending
      */
     public function publishes(ChangeSet $set, ?ChangeSet $was, array $put = [], array $drop = []): void
     {
-        $this->write(['publishes' => $set->id, 'was' => $was, 'put' => $put, 'drop' => $drop, 'follow' => null]);
+        $this->write(['publishes' => $set->id, 'was' => $was, 'put' => $put, 'drop' => $drop, 'follow' => null, 'done' => null]);
         $this->put($set);
     }
 
@@ -160,8 +166,81 @@ final readonly class Pending
         if ($plan['follow'] !== null) {
             PreviewLinks::beside(dirname($this->changes), $this)->follow(...$plan['follow']);
         }
+        if ($plan['done'] !== null) {
+            Receipts::done(dirname($this->changes, 2), ...$plan['done']);
+        }
         TestHooks::crashPoint('together');
         unlink($this->plan);
+    }
+
+    /**
+     * Gives every draft one record. A release from before 2027 kept what a person wrote on a Page about the files it
+     * shows in their draft of the Page. It is their draft of each file, and where they had one already that says
+     * something else at the same place, the one saved last holds, as it does from now on. What it beats is theirs in
+     * the trash, like a draft they discarded, so nothing they saved is gone.
+     *
+     * A draft keeps its ID and its `rev`, so a tab that is open on it saves on.
+     */
+    public function oneRecordEach(): void
+    {
+        $drafts = [];
+        foreach ($this->all() as $set) {
+            if ($set->isDraft() && $set->reverts() === null && !$set->addsFiles()) {
+                $drafts[$set->id] = $set;
+            }
+        }
+        // When what holds in a file's draft was saved, once a later one joined it.
+        [$put, $drop, $savedAt] = [[], [], []];
+        foreach ($drafts as $draft) {
+            $byRecord = $draft->byRecord();
+            $own = array_shift($byRecord) ?? [];
+            foreach ($byRecord as $file => $changes) {
+                $ofFile = array_values(array_filter($put + $drafts, static fn (ChangeSet $set): bool => $set->isEditingOf($draft->author, (string) $file)))[0] ?? null;
+                $isLater = strcmp((string) $draft->updatedAt(), $savedAt[$ofFile?->id] ?? (string) $ofFile?->updatedAt()) > 0;
+                if ($isLater && $ofFile !== null) {
+                    $savedAt[$ofFile->id] = (string) $draft->updatedAt();
+                }
+                [$held, $beaten] = self::joined($ofFile->changes ?? [], $changes, $isLater);
+                $next = $ofFile === null ? $draft->leftWith(Ids::newChangeSet(), $changes) : $ofFile->withChanges($held);
+                $put[$next->id] = $next;
+                if ($beaten !== []) {
+                    $lost = ($isLater && $ofFile !== null ? $ofFile : $draft)->leftWith(Ids::newChangeSet(), $beaten)->droppedByAuthor(TestHooks::now());
+                    $put[$lost->id] = $lost;
+                }
+            }
+            if ($byRecord !== [] && $own === []) {
+                $drop[] = $draft->id;
+            } elseif ($byRecord !== []) {
+                $put[$draft->id] = $draft->withChanges($own);
+            }
+        }
+        if ($put !== [] || $drop !== []) {
+            $this->together(array_values($put), $drop);
+        }
+    }
+
+    /**
+     * @param list<FieldChange> $changes
+     * @param list<FieldChange> $more
+     * @param bool $isLater whether $more holds where both change the same
+     * @return array{list<FieldChange>, list<FieldChange>} all of both, and of the one that does not hold what says something else at the same place
+     */
+    private static function joined(array $changes, array $more, bool $isLater): array
+    {
+        $at = static fn (FieldChange $change): string => "$change->field $change->lang";
+        $byPlace = array_combine(array_map($at, $changes), $changes);
+        $beaten = [];
+        foreach ($more as $change) {
+            $there = $byPlace[$at($change)] ?? null;
+            if ($there !== null && !Json::equal($there->after, $change->after)) {
+                $beaten[] = $isLater ? $there : $change;
+            }
+            if ($isLater || $there === null) {
+                $byPlace[$at($change)] = $there === null ? $change : new FieldChange($change->page, $change->field, $change->lang, $there->before, $change->after);
+            }
+        }
+
+        return [array_values(array_filter($byPlace, static fn (FieldChange $change): bool => !Json::equal($change->before, $change->after))), $beaten];
     }
 
     /**
@@ -211,6 +290,7 @@ final readonly class Pending
         $set = fn (mixed $json): ChangeSet => ChangeSet::fromJson(Json::encode($json), 'together.json', $this->sourceLanguage);
         $strings = static fn (mixed $list): array => array_values(array_filter(is_array($list) ? $list : [], is_string(...)));
         $follow = $strings($plan->follow ?? null);
+        $done = $strings($plan->done ?? null);
 
         return [
             'publishes' => is_string($plan->publishes ?? null) ? $plan->publishes : null,
@@ -218,6 +298,7 @@ final readonly class Pending
             'put' => array_map($set, array_values(is_array($plan->put ?? null) ? $plan->put : [])),
             'drop' => $strings($plan->drop ?? null),
             'follow' => isset($follow[0], $follow[1]) ? [$follow[0], $follow[1]] : null,
+            'done' => isset($done[0], $done[1]) ? [$done[0], $done[1]] : null,
         ];
     }
 

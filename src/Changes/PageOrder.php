@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
-use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Schema\Site;
@@ -63,7 +62,7 @@ final readonly class PageOrder
             }
             $head = (new ChangeLog("$this->content/.changes/log", $files))->head();
 
-            return ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $head, $changes);
+            return ChangeSet::editing($this->publish->newId(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $head, $changes);
         });
     }
 }

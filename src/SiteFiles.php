@@ -21,18 +21,23 @@ final readonly class SiteFiles
      * @param string $content the `content/` folder
      * @param string|null $webspace the docroot, or null for a Site's repository
      * @param Access|null $access what the person this request acts for may change, or null for the CLI, the schedule and visitors
+     * @param string|null $as the ID that the person's press gave the Change set this request makes, if it makes one and said so
      */
     private function __construct(
         public string $code,
         public string $content,
         public ?string $webspace = null,
         public ?Access $access = null,
+        public ?string $as = null,
     ) {}
 
-    /** The Site in the hands of one account: every Publish of it refuses what $access doesn't cover. */
-    public function actingAs(Access $access): self
+    /**
+     * The Site in the hands of one account: every Publish of it refuses what $access doesn't cover, and makes the set of
+     * a press under the ID $as that the press named (Publish::newId()).
+     */
+    public function actingAs(Access $access, ?string $as = null): self
     {
-        return new self($this->code, $this->content, $this->webspace, $access);
+        return new self($this->code, $this->content, $this->webspace, $access, $as);
     }
 
     /** The Site in $folder: a Site's repository, or a webspace's docroot, which has `pointers/`. */

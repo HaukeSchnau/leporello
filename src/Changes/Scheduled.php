@@ -6,7 +6,8 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
-use Leporello\ContentError;
+use Leporello\Content\Page;
+use Leporello\Content\Pages;
 use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
@@ -30,7 +31,7 @@ final readonly class Scheduled
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private WallClock $clock, private Publish $publish, private EditingChangeSets $sets)
+    public function __construct(private string $content, private WallClock $clock, private Publish $publish, private EditingChangeSets $sets)
     {
         $this->pending = $publish->pending();
         $this->log = new ChangeLog("$content/.changes/log", new AtomicFiles("$content/.changes/tmp"));
@@ -61,26 +62,72 @@ final readonly class Scheduled
      * $end, both on the Site's wall clock. It is held to everything a Publish checks, now: what keeps
      * it from going live now comes back at once, and the draft stays a draft. Asked again after a lost answer, it says the same.
      *
+     * @param array{?string, int, array<string, int>, ?list<array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}>} $seen the draft as the person saw it (EditingChangeSets)
      * @return Refusal|BadTime|array{result: 'approved'|'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
      */
-    public function approve(string $author, string $record, ?string $id, int $rev, mixed $start, mixed $end): array
+    public function approve(string $author, string $record, array $seen, mixed $start, mixed $end): array
     {
-        return $this->publish->hold(function () use ($author, $record, $id, $rev, $start, $end): array {
+        return $this->publish->hold(function () use ($author, $record, $seen, $start, $end): array {
             $set = $this->sets->of($author, $record);
-            $asked = $id === null || $set?->id === $id ? null : $this->get($id);
-            if ($asked !== null && $asked->approvedBy() === $author && $asked->rev === $rev && $this->shownTimes($asked) === ['start' => $start, 'end' => $end]) {
+            $asked = $seen[0] === null || $set?->id === $seen[0] ? null : $this->get($seen[0]);
+            if ($asked !== null && $asked->approvedBy() === $author && $asked->rev === $seen[1] && $this->shownTimes($asked) === ['start' => $start, 'end' => $end]) {
                 return ['result' => 'approved', 'id' => $asked->id];
             }
             if ($set === null) {
                 return ['result' => 'missing', 'id' => $record];
             }
-            if (!ChangeSet::isAsSeen($set, $id, $rev)) {
+            if (!$this->sets->isAsSeen($set, $record, $seen)) {
                 return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
             }
             $times = $this->times($start, $end);
             if (isset($times['code'])) {
                 return $times;
             }
+            $refusal = $this->publish->refusal($set);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+            $this->sets->leaves($author, $record, $set->scheduled($author, ...$times));
+
+            return ['result' => 'approved', 'id' => $set->id];
+        });
+    }
+
+    /**
+     * Has the Page $page go off the Website at $start and, with $end, back at $end, as a set of its Status alone by
+     * $author. What they have begun to write on the Page goes on waiting, as it does when the Page goes at once
+     * (PageOffline). The same press arriving again is told what became of its plan, also when someone moved it since.
+     *
+     * @return Refusal|BadTime|array{result: 'approved'|'unknown'|'unchanged', id: string}|array{result: 'already', id: string, seq: int}
+     */
+    public function offline(string $author, string $page, mixed $start, mixed $end): array
+    {
+        return $this->publish->hold(function () use ($author, $page, $start, $end): array {
+            $pages = new Pages($this->content, new AtomicFiles("$this->content/.changes/tmp"));
+            $status = $pages->pathOf($page) === null ? null : $pages->get($page)->status;
+            if ($status === null || $status === 'draft') {
+                return ['result' => $status === null ? 'unknown' : 'unchanged', 'id' => $page];
+            }
+            $change = new FieldChange($page, Page::STATUS, null, $status, 'draft');
+            $this->publish->demand([$change]);
+            $id = $this->publish->newId();
+            $before = $this->publish->madeBefore($id);
+            if ($before !== null && $before[0]->changes != [$change]) {
+                // Another press made something else under that ID, which stays.
+                return ['result' => 'conflicted', 'id' => $id, 'conflicts' => []];
+            }
+            if (isset($before[1])) {
+                return ['result' => 'already', 'id' => $id, 'seq' => $before[1]];
+            }
+            if ($before !== null) {
+                // The press arrived before: its plan waits, with whatever times it has by now, or someone took it back since.
+                return $this->get($id) === null ? ['result' => 'unchanged', 'id' => $page] : ['result' => 'approved', 'id' => $id];
+            }
+            $times = $this->times($start, $end);
+            if (isset($times['code'])) {
+                return $times;
+            }
+            $set = ChangeSet::editing($id, ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->log->head(), [$change]);
             $refusal = $this->publish->refusal($set);
             if ($refusal !== null) {
                 return $refusal;
@@ -143,18 +190,23 @@ final readonly class Scheduled
 
     /**
      * Takes the scheduled set $id back: into a draft of $author's, who edits it or resolves its
-     * conflicts there and publishes or schedules it again. A scheduled revert becomes a draft with a
+     * conflicts there and publishes or schedules it again. What it says about the files its Page shows is their
+     * draft of each file again. A scheduled revert becomes a draft with a
      * new ID, since an `rv_` is always the schedule's. An Assistant's set, which can span many Pages,
-     * goes back to its review as a Proposal. An editor has one draft per record, so a set whose record
-     * they are editing already stays scheduled, and so do an order of Pages and the return of a deleted file,
+     * goes back to its review as a Proposal. An editor has one draft per record, so a set of which they are
+     * editing a record already stays scheduled, and so do an order of Pages and the return of a deleted file,
      * which have no draft.
      *
+     * @param ?int $rev the `rev` of the set as the person saw it scheduled: one that was a draft again since is another
      * @return array{result: 'draft', id: string, record: string}|array{result: 'proposed'|'gone'|'manyRecords'|'orderedPages'|'deletedFile'|'draftExists', id: string}
      */
-    public function takeBack(string $author, string $id): array
+    public function takeBack(string $author, string $id, ?int $rev = null): array
     {
-        return $this->publish->hold(function () use ($author, $id): array {
+        return $this->publish->hold(function () use ($author, $id, $rev): array {
             $set = $this->get($id);
+            if ($set !== null && $rev !== null && $set->rev !== $rev) {
+                return ['result' => 'gone', 'id' => $id];
+            }
             if ($set === null) {
                 $draft = $this->sets->draft($id);
 
@@ -177,11 +229,12 @@ final readonly class Scheduled
             if ($record === null || !$set->edits($record)) {
                 return ['result' => 'manyRecords', 'id' => $id];
             }
-            if ($this->sets->of($author, $record) !== null) {
+            $draft = $set->takenBack($set->isScheduledRevert() ? Ids::newChangeSet() : $id, $author, $this->log->head(), TestHooks::now());
+            $drafts = $this->sets->apart($draft);
+            if ($drafts === null) {
                 return ['result' => 'draftExists', 'id' => $id];
             }
-            $draft = $set->takenBack($set->isScheduledRevert() ? Ids::newChangeSet() : $id, $author, $this->log->head(), TestHooks::now());
-            $this->pending->together([$draft], $draft->id === $id ? [] : [$id]);
+            $this->pending->together($drafts, $draft->id === $id ? [] : [$id]);
 
             return ['result' => 'draft', 'id' => $draft->id, 'record' => $record];
         });

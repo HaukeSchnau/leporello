@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
@@ -66,8 +67,10 @@ final readonly class Preview
         $schema = $site->schema();
         $live = UrlState::pagesIn($site->content, $schema->translationLanguages());
         $publish = Publish::of($site, $schema);
+        // With what its author wrote about the files the Page shows, as it goes online.
+        $page = $link->record ?? $set->record();
+        $set = $link->record !== null ? $set : (new EditingChangeSets($site->content, $schema, $publish))->of($set->author, (string) $page) ?? $set;
         $tree = UrlTree::of($site, $publish->previewAll($live, $set->changes), array_map(static fn (FieldChange $change): string => $change->page, $set->changes));
-        $page = $set->record();
 
         return new self($link, new Renderer($site, $tree, $publish->media()->library($set->changes)), $page === null ? null : $tree->href($page, $schema->sourceLanguage()));
     }
