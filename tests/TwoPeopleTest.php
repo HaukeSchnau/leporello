@@ -15,7 +15,7 @@ use Random\Randomizer;
  * online and what each has open is what TwoPeopleModel says.
  *
  * What they do besides the plain steps: they choose different photos for the Page and write about them there and in the
- * library, they answer a question long after it was asked or from a tab that is out of date, they ask for an entry
+ * library, they answer a question long after it was asked or from a tab that is out of date or wrong about what it shows, they ask for an entry
  * back from another place while a question about it waits, a request arrives a second time at any later moment, any
  * request may die at any write, and something else is erased in between. A request that died happened whole or not at
  * all, and sent again, as the panel sends it, it ends as if it had not died. A question that waits is about the places
@@ -77,8 +77,7 @@ final class TwoPeopleTest extends TestCase
     /** @var array<string, array<string, array{array{changeSet: ?string, rev: int, with: array<mixed>}, Changes}>> the draft of each record as a tab that the person left open named it, and what it showed of it */
     private array $tabs = [];
 
-    /** How many presses named the set they make. */
-    private int $presses = 0;
+
 
     /** @var array<string, array<int, array{id: string, route: string, places: list<string>}>> the undoing that waits for each person's answer on an entry, where they asked, and the places the question was about */
     private array $waiting = ['anna' => [], 'ben' => []];
@@ -276,9 +275,9 @@ final class TwoPeopleTest extends TestCase
         if ($mayGo) {
             $next->goesLive($next->leaves($person, $record), $person);
         }
-        [$seen, $isOutOfDate] = $this->seen($person, $record);
-        $send = fn (): array => $this->call($person, 'POST', self::route($record) . '/change-set/publish', $seen);
-        if ($isOutOfDate) {
+        [$seen, , $holds, $isTheDraft] = $this->seen($person, $record);
+        $send = fn (): array => $this->call($person, 'POST', self::route($record) . '/change-set/publish', $seen + ['changes' => $holds]);
+        if (!$isTheDraft) {
             $this->does("publishes $record from a tab that is out of date", clone $this->model, self::NOTHING, self::NOTHING, $send);
 
             return;
@@ -336,9 +335,9 @@ final class TwoPeopleTest extends TestCase
         }
         $next = clone $this->model;
         $next->dropped[$person][] = $next->leaves($person, $record);
-        [$seen, $isOutOfDate] = $this->seen($person, $record);
-        $send = fn (): array => $this->call($person, 'POST', self::route($record) . '/change-set/discard', $seen);
-        if ($isOutOfDate) {
+        [$seen, , $holds, $isTheDraft] = $this->seen($person, $record);
+        $send = fn (): array => $this->call($person, 'POST', self::route($record) . '/change-set/discard', $seen + ['changes' => $holds]);
+        if (!$isTheDraft) {
             $this->does("discards $record from a tab that is out of date", clone $this->model, self::NOTHING, self::NOTHING, $send);
 
             return;
@@ -378,9 +377,9 @@ final class TwoPeopleTest extends TestCase
         if ($mayGo) {
             $next->scheduled[] = ['changes' => $next->leaves($person, $record), 'start' => $start, 'end' => $end, 'reverts' => null, 'isStuck' => false];
         }
-        [$seen, $isOutOfDate] = $this->seen($person, $record);
-        $send = fn (): array => $this->call($person, 'POST', self::route($record) . '/change-set/schedule', $seen + ['start' => self::clock($start), 'end' => $end === null ? null : self::clock($end)]);
-        if ($isOutOfDate) {
+        [$seen, , $holds, $isTheDraft] = $this->seen($person, $record);
+        $send = fn (): array => $this->call($person, 'POST', self::route($record) . '/change-set/schedule', $seen + ['changes' => $holds, 'start' => self::clock($start), 'end' => $end === null ? null : self::clock($end)]);
+        if (!$isTheDraft) {
             $this->does("schedules $record from a tab that is out of date", clone $this->model, self::NOTHING, self::NOTHING, $send);
 
             return;
@@ -699,11 +698,6 @@ final class TwoPeopleTest extends TestCase
         $this->does('describes ' . implode(' and ', $photos) . ' at once', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'media/details', ['as' => $as, 'changes' => $sent]));
     }
 
-    /** The ID that the panel gives the set a press makes at once, so that the request is the same one whenever it arrives. */
-    private function press(): string
-    {
-        return sprintf('cs_01JFQ8M3XK%016d', ++$this->presses);
-    }
 
     /** The same press arrives again, whenever: also after a colleague undid what it put online, or wrote the same. It is the entry it was, and nothing happens. */
     private function describeAgain(string $person, string $other): void
@@ -1090,11 +1084,15 @@ final class TwoPeopleTest extends TestCase
     }
 
     /**
-     * The draft as the person's tab shows it: every part of it with its `rev`. Now and then it is a tab they left open a
-     * while ago, which shows the draft as it was then. It is out of date as soon as the draft says anything else than it
-     * showed, whoever's tab wrote that and wherever: at the photo, or on another Page that shows the photo too.
+     * The draft as the person's tab has it: what it names of it, every part with its `rev`, and what its form shows. Now
+     * and then it is a tab they left open a while ago, which has the draft as it was then. And now and then such a tab
+     * is wrong in its bookkeeping: it heard of the draft as it is now, in the answer to a save of its own, and still
+     * shows what it showed.
      *
-     * @return array{array{changeSet: ?string, rev: int, with: object}, bool} what the tab names, and whether the draft is another one by now
+     * An autosave or a choice from it counts while it names the draft as it is. A press that puts the draft online, into
+     * the schedule or into the trash counts while the form holds what the draft says, whatever the tab names.
+     *
+     * @return array{array{changeSet: ?string, rev: int, with: object}, bool, list<array<string, mixed>>, bool} what the tab names, whether that is another draft by now, the changes its form holds, and whether those are the draft
      */
     private function seen(string $person, string $record, bool $isFresh = false): array
     {
@@ -1113,9 +1111,19 @@ final class TwoPeopleTest extends TestCase
             $this->tabs[$person][$record] = [$now, $shows];
         }
         $isLeft = !$isFresh && ($left !== $now || $showed !== $shows) && $this->chance(3);
-        $named = $isLeft ? $left : $now;
+        $own = static fn (array $changes): array => array_filter($changes, static fn (string $place): bool => TwoPeopleModel::recordOf($place) === $record, ARRAY_FILTER_USE_KEY);
+        [$named, $held] = $isLeft ? [$left, $showed] : [$now, $shows];
+        if ($isLeft && $own($showed) === $own($shows) && $this->chance(2)) {
+            $named = $now;
+        }
+        $list = [];
+        foreach ($held as $place => [$before, $after]) {
+            [$on, $field] = explode(' ', $place);
+            $list[] = ($on === $record ? [] : ['page' => $on]) + ['field' => $field, 'before' => json_decode($before), 'after' => json_decode($after)];
+        }
+        $isTheDraft = [$named['changeSet'], $named['rev']] === [$now['changeSet'], $now['rev']] && array_diff_key($held, $own($held)) === array_diff_key($shows, $own($shows));
 
-        return [['with' => (object) $named['with']] + $named, $isLeft];
+        return [['with' => (object) $named['with']] + $named, $named !== $now, $list, $isTheDraft];
     }
 
     private function aPhoto(): string
