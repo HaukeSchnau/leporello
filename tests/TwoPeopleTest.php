@@ -74,8 +74,11 @@ final class TwoPeopleTest extends TestCase
     /** @var list<array{string, \Closure(): Answer, ?\Closure(array<mixed>): mixed, mixed}> each request that may arrive again: what it was, how to send it, and what of its answer stays the same */
     private array $sent = [];
 
-    /** @var array<string, array<string, array{changeSet: ?string, rev: int}>> the draft of each record as a tab showed it that the person left open */
+    /** @var array<string, array<string, array{array{changeSet: ?string, rev: int, with: array<mixed>}, Changes}>> the draft of each record as a tab that the person left open named it, and what it showed of it */
     private array $tabs = [];
+
+    /** How many presses named the set they make. */
+    private int $presses = 0;
 
     /** @var array<string, array<int, array{id: string, route: string, places: list<string>}>> the undoing that waits for each person's answer on an entry, where they asked, and the places the question was about */
     private array $waiting = ['anna' => [], 'ben' => []];
@@ -83,7 +86,7 @@ final class TwoPeopleTest extends TestCase
     /** @var list<array{string, int, string, string, list<string>}> the questions nobody asks any more: whose, of which entry, where, the undoing that waited, and the places it was about */
     private array $closed = [];
 
-    /** @var list<array{string, list<array<string, mixed>>, Changes}> what was put online about photos in one press: who, as it was sent, and as the model holds it */
+    /** @var list<array{string, list<array<string, mixed>>, string}> what was put online about photos in one press: who, as it was sent, and the ID the press gave its set */
     private array $described = [];
 
     /** @var list<string> */
@@ -126,6 +129,7 @@ final class TwoPeopleTest extends TestCase
             'plan offline' => [2, $this->planOffline(...)], 'delete' => [1, $this->deleteAndBringBack(...)], 'exchange' => [4, $this->exchange(...)], 'describe at once' => [3, $this->describeAtOnce(...)],
             'describe again' => [2, $this->describeAgain(...)], 'send again' => [6, $this->sendAgain(...)], 'erase' => [1, $this->erase(...)], 'new page' => [1, $this->newPage(...)],
             'arrange' => [1, $this->arrange(...)], 'delete at once' => [1, $this->deleteAtOnce(...)], 'ask elsewhere' => [2, $this->askElsewhere(...)],
+            'open a tab' => [4, $this->openATab(...)],
         ];
         $acts = array_diff_key($acts, array_flip(explode(',', (string) getenv('LEPORELLO_RANDOM_WITHOUT'))));
         $bag = array_merge(...array_map(static fn (string $act, array $how): array => array_fill(0, $how[0], $act), array_keys($acts), $acts));
@@ -175,7 +179,40 @@ final class TwoPeopleTest extends TestCase
         if (str_ends_with((string) array_key_first($values), ' $file')) {
             return;
         }
+        if ($onPage === null && $photo === self::BROT && $this->chance(2)) {
+            $this->savesOnTheOtherPage($person, $values);
+
+            return;
+        }
         $this->saves($person, $onPage === null ? $photo : self::KURS, $values);
+    }
+
+    /**
+     * Writes about the photo in a tab on the other Page that shows it. It is the person's one draft of the photo, so a
+     * tab on the first Page that showed it otherwise is out of date from then on.
+     *
+     * @param array<string, string> $values
+     */
+    private function savesOnTheOtherPage(string $person, array $values): void
+    {
+        $next = clone $this->model;
+        // A new version that waits is settled at the photo, and until then no Page says anything about it.
+        $waits = $this->model->changesItsFile($this->model->drafts[$person][self::BROT] ?? []);
+        $isSaved = $next->type($person, self::BROT, $values) && !$waits;
+        $seen = $this->seen($person, self::BACKSTUBE, true)[0];
+        $set = self::body($this->call($person, 'GET', 'pages/' . self::BACKSTUBE))['changeSet'];
+        // What the tab holds of the Page itself goes along as it is.
+        $changes = array_values(array_filter(is_array($set) ? self::rows($set['changes']) : [], static fn (array $change): bool => !isset($change['page'])));
+        foreach ($values as $place => $value) {
+            $changes[] = ['page' => self::BROT, 'field' => explode(' ', $place)[1], 'before' => json_decode($this->model->drafts[$person][self::BROT][$place][0] ?? $this->model->live[$place]), 'after' => json_decode($value)];
+        }
+        $send = fn (): array => $this->call($person, 'PUT', 'pages/' . self::BACKSTUBE . '/change-set', $seen + ['changes' => $changes]);
+        $what = 'saves on the other Page ' . json_encode($values);
+        if ($isSaved) {
+            $this->does($what, $next, [200], [200, 409], $send);
+        } else {
+            $this->does("$what, of a photo whose new version waits", clone $this->model, [422], [422], $send);
+        }
     }
 
     /**
@@ -215,6 +252,12 @@ final class TwoPeopleTest extends TestCase
             !$isSaved => $this->does("$what, of a photo whose new version waits", clone $this->model, [422], [422], $send),
             default => $this->does($what, $next, [200], [200, 409], $send),
         };
+    }
+
+    /** Opens the Page in one more tab and leaves it there. Whatever the person presses in it later, it shows the draft as it is now. */
+    private function openATab(string $person, string $other): void
+    {
+        $this->seen($person, self::KURS, true);
     }
 
     private function fromAnOldTab(string $person, string $other): void
@@ -554,10 +597,13 @@ final class TwoPeopleTest extends TestCase
         $place = self::KURS . ' $status';
         $start = 100 + count($this->story);
         $end = $this->chance(2) ? 1000 + $start : null;
-        if ($next->live[$place] !== '"draft"') {
+        $plans = $next->live[$place] !== '"draft"';
+        if ($plans) {
             $next->scheduled[] = ['changes' => [$place => [$next->live[$place], '"draft"']], 'start' => $start, 'end' => $end, 'reverts' => null, 'isStuck' => false];
         }
-        $this->does('plans to take it off the Website', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'pages/' . self::KURS . '/offline', ['start' => self::clock($start), 'end' => $end === null ? null : self::clock($end)]));
+        $as = $this->press();
+        // A press that planned something may arrive again whenever. One that found nothing to plan made no set, so a late copy of it is a new press.
+        $this->does('plans to take it off the Website', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'pages/' . self::KURS . '/offline', ['as' => $as, 'start' => self::clock($start), 'end' => $end === null ? null : self::clock($end)]), $plans ? static fn (): mixed => null : null);
     }
 
     /** The Page goes and comes back, and with it what the other has open on it. */
@@ -647,31 +693,28 @@ final class TwoPeopleTest extends TestCase
         }
         $next = clone $this->model;
         $next->goesLive($changes, $person);
-        $this->described[] = [$person, $sent, $changes];
+        $as = $this->press();
+        $this->described[] = [$person, $sent, $as];
         // Sent again right away, it is told that it is done.
-        $this->does('describes ' . implode(' and ', $photos) . ' at once', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'media/details', ['changes' => $sent]));
+        $this->does('describes ' . implode(' and ', $photos) . ' at once', $next, [200], [200], fn (): array => $this->call($person, 'POST', 'media/details', ['as' => $as, 'changes' => $sent]));
     }
 
-    /** The same press arrives again, whenever. It is the entry it was, unless the photos are as they were before it: then nothing tells it from a new one. */
+    /** The ID that the panel gives the set a press makes at once, so that the request is the same one whenever it arrives. */
+    private function press(): string
+    {
+        return sprintf('cs_01JFQ8M3XK%016d', ++$this->presses);
+    }
+
+    /** The same press arrives again, whenever: also after a colleague undid what it put online, or wrote the same. It is the entry it was, and nothing happens. */
     private function describeAgain(string $person, string $other): void
     {
         $mine = array_values(array_filter($this->described, static fn (array $press): bool => $press[0] === $person));
         if ($mine === []) {
             return;
         }
-        [, $sent, $changes] = $this->one($mine);
-        $next = clone $this->model;
-        $send = fn (): array => $this->call($person, 'POST', 'media/details', ['changes' => $sent]);
-        if ($next->moved($changes) === []) {
-            $next->goesLive($changes, $person);
-            $this->does('describes the same photos as before, which are as they were then', $next, [200], [200], $send);
-
-            return;
-        }
-        $was = array_key_last(array_filter($this->model->log, static fn (array $entry): bool => $entry['by'] === $person && TwoPeopleModel::sorted($entry['changes']) === TwoPeopleModel::sorted($changes)));
-        self::assertIsInt($was);
-        $answer = $this->does("sends again what described photos in entry $was", $next, [200], [200], $send);
-        self::assertSame($this->ids[$was], self::body($answer)['id'] ?? null, 'It is told the entry it was.');
+        [, $sent, $as] = $this->one($mine);
+        $answer = $this->does("sends again what described photos as $as", clone $this->model, [200], [200], fn (): array => $this->call($person, 'POST', 'media/details', ['as' => $as, 'changes' => $sent]));
+        self::assertSame($as, self::body($answer)['id'] ?? null, 'It is told the entry it was.');
     }
 
     /** A request arrives a second time, long after its answer was lost and whatever happened since. It changes nothing. */
@@ -1047,25 +1090,32 @@ final class TwoPeopleTest extends TestCase
     }
 
     /**
-     * The draft as the person's tab shows it. Now and then it is a tab they left open a while ago, which shows the
-     * draft as it was then.
+     * The draft as the person's tab shows it: every part of it with its `rev`. Now and then it is a tab they left open a
+     * while ago, which shows the draft as it was then. It is out of date as soon as the draft says anything else than it
+     * showed, whoever's tab wrote that and wherever: at the photo, or on another Page that shows the photo too.
      *
-     * @return array{array{changeSet: ?string, rev: int}, bool} what the tab names, and whether the draft is another one by now
+     * @return array{array{changeSet: ?string, rev: int, with: object}, bool} what the tab names, and whether the draft is another one by now
      */
     private function seen(string $person, string $record, bool $isFresh = false): array
     {
         $set = self::body($this->call($person, 'GET', self::route($record)))['changeSet'];
-        $now = ['changeSet' => null, 'rev' => 0];
+        $now = ['changeSet' => null, 'rev' => 0, 'with' => []];
         if (is_array($set)) {
             self::assertIsInt($set['rev']);
-            $now = ['changeSet' => self::text($set['id']), 'rev' => $set['rev']];
+            $with = $set['with'] ?? [];
+            self::assertIsArray($with);
+            ksort($with);
+            $now = ['changeSet' => self::text($set['id']), 'rev' => $set['rev'], 'with' => $with];
         }
-        $left = $this->tabs[$person][$record] ?? $now;
+        $shows = $this->model->whole($person, $record);
+        [$left, $showed] = $this->tabs[$person][$record] ??= [$now, $shows];
         if ($isFresh || $this->chance(3)) {
-            $this->tabs[$person][$record] = $now;
+            $this->tabs[$person][$record] = [$now, $shows];
         }
+        $isLeft = !$isFresh && ($left !== $now || $showed !== $shows) && $this->chance(3);
+        $named = $isLeft ? $left : $now;
 
-        return !$isFresh && $left !== $now && $this->chance(4) ? [$left, true] : [$now, false];
+        return [['with' => (object) $named['with']] + $named, $isLeft];
     }
 
     private function aPhoto(): string
