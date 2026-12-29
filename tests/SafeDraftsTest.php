@@ -447,7 +447,9 @@ final class SafeDraftsTest extends TestCase
         self::assertSame(['Ein Laib Brot', 'Ben Otto'], [$fields['alt'], $fields['credit']], 'What a colleague undid since stays undone.');
         self::assertNull($this->logEntry(4), 'It went online once.');
 
-        self::assertSame([403, 'Ein Laib Brot'], [$this->asBen(fn (): int => $this->api('POST', 'media/details', $change)['status']), $this->described()], 'Nobody else makes a set under that ID.');
+        self::assertSame(['already', 'Ein Laib Brot'], [$this->asBen(fn (): mixed => $this->ok('POST', 'media/details', $change)['result']), $this->described()], 'Nobody else makes a set under that ID.');
+        $draft = self::text(self::at($this->ok('PUT', self::DRAFT, ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Kurs am Deich']]]), 'changeSet', 'id'));
+        self::assertSame([403, ['Kurs am Deich']], [$this->asBen(fn (): int => $this->api('POST', 'media/details', ['as' => $draft] + $change)['status']), $this->held()], 'Nor under the ID of a colleague\'s draft.');
         self::assertSame('live', $this->ok('POST', 'media/details', ['as' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y03'] + $change)['result'], 'Another press is another set.');
     }
 
@@ -458,6 +460,10 @@ final class SafeDraftsTest extends TestCase
         $this->asBen(fn (): array => $this->ok('PUT', "scheduled/$id", ['before' => ['start' => '2090-10-12T10:00', 'end' => null], 'start' => '2090-11-12T10:00', 'end' => null]));
 
         self::assertSame(['result' => 'approved', 'id' => $id], $this->ok('POST', 'pages/' . self::KURS . '/offline', $plan));
+        $this->asBen(fn (): array => $this->ok('POST', "scheduled/$id/draft"));
+        self::assertSame('unchanged', $this->ok('POST', 'pages/' . self::KURS . '/offline', $plan)['result'], 'Once the colleague took it back, it is their draft, and the press plans nothing anew.');
+        self::assertSame([], $this->rows($this->ok('GET', 'scheduled')['scheduled']));
+        $this->asBen(fn (): array => $this->ok('POST', 'pages/' . self::KURS . '/change-set/schedule', $this->seen() + ['start' => '2090-11-12T10:00', 'end' => null]));
 
         self::assertSame(['2090-11-12T10:00'], array_column($this->rows($this->ok('GET', 'scheduled')['scheduled']), 'start'), 'One plan, at the time the colleague gave it.');
         self::assertSame(0, $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2090-11-13T00:00:00Z'])[0]);

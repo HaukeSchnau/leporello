@@ -232,12 +232,12 @@ final readonly class Publish
 
     /**
      * What the press that named the set $id made when it arrived before, under the Site lock: the set as it waits, or as
-     * it is in the log with its seq. Null for an ID no press named, or one that arrives the first time.
+     * it is in the log with its seq. It may be a colleague's by now, who took it back from the schedule. Null for an ID
+     * no press named, or one that arrives the first time.
      *
      * @return ?array{ChangeSet, ?int}
-     * @throws NotYours when the set is not $author's
      */
-    public function madeBefore(string $id, string $author): ?array
+    public function madeBefore(string $id): ?array
     {
         if ($id !== $this->as) {
             return null;
@@ -245,9 +245,6 @@ final readonly class Publish
         // An ID holds the time of the device that made it, so nothing went live under it long before that.
         $seq = $this->log->seqOf($id, gmdate('Y-m-d\TH:i:s\Z', min(Ids::madeAt($id), TestHooks::time()) - 86400));
         $set = $seq === null ? $this->pending->get($id) : $this->log->changeSet($seq);
-        if ($set !== null && $set->author !== $author) {
-            throw new NotYours("The Change set $id is not $author's.");
-        }
 
         return $set === null ? null : [$set, $seq];
     }
@@ -262,10 +259,13 @@ final readonly class Publish
     private function onTheSpot(Together $what, bool $mayWait = true, bool $checkOnly = false): array
     {
         $this->demand($what->set->changes);
-        $before = $this->madeBefore($what->set->id, $what->set->author);
+        $before = $this->madeBefore($what->set->id);
         if (isset($before[1])) {
             // The press arrived before: it is that entry, whatever happened to it since.
             return ['result' => 'already', 'id' => $what->set->id, 'seq' => $before[1]];
+        }
+        if ($before !== null && $before[0]->author !== $what->set->author) {
+            throw new NotYours("The Change set {$what->set->id} is not {$what->set->author}'s to make.");
         }
         $this->pending->publishes($what->set, $what->was, $what->put, $what->drop);
         try {

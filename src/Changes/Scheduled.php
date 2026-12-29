@@ -111,10 +111,13 @@ final readonly class Scheduled
             $change = new FieldChange($page, Page::STATUS, null, $status, 'draft');
             $this->publish->demand([$change]);
             $id = $this->publish->newId();
-            $before = $this->publish->madeBefore($id, $author);
+            $before = $this->publish->madeBefore($id);
+            if (isset($before[1])) {
+                return ['result' => 'already', 'id' => $id, 'seq' => $before[1]];
+            }
             if ($before !== null) {
-                // The press arrived before: its plan waits, with whatever times it has by now, or went as planned.
-                return $before[1] === null ? ['result' => 'approved', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $before[1]];
+                // The press arrived before: its plan waits, with whatever times it has by now, or someone took it back since.
+                return $this->get($id) === null ? ['result' => 'unchanged', 'id' => $page] : ['result' => 'approved', 'id' => $id];
             }
             $times = $this->times($start, $end);
             if (isset($times['code'])) {
