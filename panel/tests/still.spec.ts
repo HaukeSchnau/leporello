@@ -474,8 +474,8 @@ for (const width of [1440, 390]) {
       await page.reload()
       const link = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Führt zu" }).first()
       await expect(link).toBeVisible()
-      // All else is there after the reload, the fonts too, and only the library is on its way.
-      await page.waitForFunction(() => window.stillness.flying() === 1 && document.fonts.status === "loaded")
+      // All else is there after the reload and lies where it will, and only the library is on its way.
+      await page.waitForFunction(() => window.stillness.flying() === 1 && document.fonts.status === "loaded" && !window.stillness.gliding())
       await act("the library arrives", link, async () => {
         answer.resolve()
         await expect(page.getByLabel("Neue Fassung für Preisliste")).toBeAttached()
