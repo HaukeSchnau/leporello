@@ -333,7 +333,8 @@ class TwoPeopleModel
             'about' => $about ?? self::inAnyOrder(array_map($this->about(...), [...array_column($this->scheduled, 'changes'), ...array_merge(...array_values($this->dropped))])),
             'log' => count($this->log),
             'taken' => $this->taken,
-            'asked' => array_map(count(...), $this->asked),
+            // The places each question is about that waits for an answer.
+            'asked' => array_map(static fn (array $asked): array => self::inAnyOrder(array_map(static fn (array $back): string => implode(', ', array_keys(self::sorted($back))), array_values($asked))), $this->asked),
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 

@@ -15,9 +15,11 @@ use Random\Randomizer;
  * online and what each has open is what TwoPeopleModel says.
  *
  * What they do besides the plain steps: they choose different photos for the Page and write about them there and in the
- * library, they answer a question long after it was asked or from a tab that is out of date, a request arrives a
- * second time at any later moment, any request may die at any write, and something else is erased in between. A
- * request that died happened whole or not at all, and sent again, as the panel sends it, it ends as if it had not died.
+ * library, they answer a question long after it was asked or from a tab that is out of date, they ask for an entry
+ * back from another place while a question about it waits, a request arrives a second time at any later moment, any
+ * request may die at any write, and something else is erased in between. A request that died happened whole or not at
+ * all, and sent again, as the panel sends it, it ends as if it had not died. A question that waits is about the places
+ * the model says.
  *
  * The seeds are fixed, so a failure comes back. To look for new ones for longer:
  *
@@ -123,7 +125,7 @@ final class TwoPeopleTest extends TestCase
             'answer' => [4, $this->answer(...)], 'leave it' => [1, $this->leaveIt(...)], 'late answer' => [2, $this->answerLate(...)], 'go offline' => [2, $this->goOffline(...)],
             'plan offline' => [2, $this->planOffline(...)], 'delete' => [1, $this->deleteAndBringBack(...)], 'exchange' => [4, $this->exchange(...)], 'describe at once' => [3, $this->describeAtOnce(...)],
             'describe again' => [2, $this->describeAgain(...)], 'send again' => [6, $this->sendAgain(...)], 'erase' => [1, $this->erase(...)], 'new page' => [1, $this->newPage(...)],
-            'arrange' => [1, $this->arrange(...)], 'delete at once' => [1, $this->deleteAtOnce(...)],
+            'arrange' => [1, $this->arrange(...)], 'delete at once' => [1, $this->deleteAtOnce(...)], 'ask elsewhere' => [2, $this->askElsewhere(...)],
         ];
         $acts = array_diff_key($acts, array_flip(explode(',', (string) getenv('LEPORELLO_RANDOM_WITHOUT'))));
         $bag = array_merge(...array_map(static fn (string $act, array $how): array => array_fill(0, $how[0], $act), array_keys($acts), $acts));
@@ -416,6 +418,24 @@ final class TwoPeopleTest extends TestCase
             $this->chance(4) => [self::KURS, true],
             default => [$records[0], false],
         };
+        $this->undoes($person, $entry, $record, $alone);
+    }
+
+    /** A second tab asks for an entry back that the person is still asked about, from another place or with another scope. The question from before is closed by it. */
+    private function askElsewhere(string $person, string $other): void
+    {
+        $entry = $this->asked($person);
+        if ($entry === null) {
+            return;
+        }
+        $records = array_keys(TwoPeopleModel::byRecord($this->model->log[$entry]['changes']));
+        $files = array_values(array_filter($records, TwoPeopleModel::isFile(...)));
+        [$record, $alone] = $this->one([[$records[0], false], [self::KURS, true], ...array_map(static fn (string $file): array => [$file, true], $files)]);
+        $this->undoes($person, $entry, $record, $alone);
+    }
+
+    private function undoes(string $person, int $entry, string $record, bool $alone): void
+    {
         $id = $this->ids[$entry];
         $route = self::route($record) . '/revert';
         $ask = ['id' => $id] + ($alone ? ['alone' => true] : []);
@@ -868,7 +888,8 @@ final class TwoPeopleTest extends TestCase
                 $set->status === 'rejected' && $set->rejectedBy === $set->author => $there->dropped[$person][] = $this->pending($id),
                 $set->status === 'rejected' => $there->taken++,
                 isset($set->publishAt) => $there->scheduled[] = ['changes' => $this->pending($id), 'start' => null, 'end' => null, 'reverts' => null, 'isStuck' => false],
-                isset($set->reverts) => $there->asked[$person][] = [],
+                // Where a new Page lay is no place of the model.
+                isset($set->reverts) => $there->asked[$person][] = array_filter($this->pending($id), static fn (string $place): bool => !str_ends_with($place, ' $path'), ARRAY_FILTER_USE_KEY),
                 default => $drafts++,
             };
         }
