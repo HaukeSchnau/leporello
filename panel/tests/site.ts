@@ -416,7 +416,7 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: await readFile(join(folder, "address"), "utf8"), LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
-export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; pauseAt: string; site: Site }>({
+export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; pauseAt: string; site: Site; tells: void }>({
   fixture: ["site", { option: true }],
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
@@ -426,6 +426,20 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
   ini: [{}, { option: true }],
   /** Where the server is slow in each request, as `<crash point>:<seconds>` (src/TestHooks.php). */
   pauseAt: ["", { option: true }],
+  /** What the log of a failing test lacks: requests that broke, errors of the page's scripts, and the words on the screen. */
+  tells: [
+    async ({ page }, use, info) => {
+      const told: Array<string> = []
+      page.on("requestfailed", (request) => void told.push(`${request.method()} ${request.url()}: ${request.failure()?.errorText}`))
+      page.on("response", (response) => void (response.status() >= 500 && told.push(`${response.status()} ${response.url()}`)))
+      page.on("pageerror", (error) => void told.push(`${error.name}: ${error.message}`))
+      await use()
+      if (info.status === info.expectedStatus) return
+      const words = await page.locator("body").innerText({ timeout: 2000 }).catch(() => "(no page)")
+      console.log(["What the page went through:", ...told.slice(-20), `On the screen at ${page.url()}:`, words.slice(0, 800)].join("\n"))
+    },
+    { auto: true },
+  ],
   site: async ({ fixture, outbound, enrolled, ini, pauseAt }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
