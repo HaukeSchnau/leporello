@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Media;
 
 use Leporello\AtomicFiles;
+use Leporello\Changes\Migration;
 use Leporello\Changes\Publish;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
@@ -61,8 +62,9 @@ final readonly class DeadImports
 
     /**
      * The files without a record that nobody touched for a day and that no log entry, no Page and no other
-     * pending Change set names, and the sets that would have added them. A deleted file is named in the
-     * log, which keeps its bytes for Rückgängig until its history is pruned.
+     * Change set names, pending or set aside, and the sets that would have added them. A deleted file is named in the
+     * log, which keeps its bytes for Rückgängig until its history is pruned. A set that adds a file someone names stays, and
+     * with it all its files.
      *
      * @return array{list<string>, list<string>} the files' IDs, and the paths of the sets
      */
@@ -73,7 +75,7 @@ final readonly class DeadImports
             return [[], []];
         }
         $adding = [];
-        foreach ([...glob("$this->changes/log/*/*.json") ?: [], ...glob("$this->changes/pending/*.json") ?: []] as $file) {
+        foreach ([...glob("$this->changes/log/*/*.json") ?: [], ...glob("$this->changes/pending/*.json") ?: [], ...glob("$this->changes/" . Migration::SET_ASIDE . '/*.json') ?: []] as $file) {
             $json = (string) @file_get_contents($file);
             preg_match_all('/md_[0-9A-HJKMNP-TV-Z]{26}/', $json, $named);
             if (self::isImport($json)) {
@@ -85,8 +87,13 @@ final readonly class DeadImports
         foreach ($ids === [] ? [] : (new Uses($this->site->content, new AtomicFiles("$this->changes/tmp")))->now() as $uses) {
             $ids = array_diff_key($ids, $uses);
         }
+        do {
+            $before = $ids;
+            $staying = array_filter($adding, static fn (array $named): bool => array_diff_key($named, $ids) !== []);
+            $ids = array_diff_key($ids, ...array_values($staying));
+        } while ($ids !== $before);
 
-        return [array_keys($ids), array_keys(array_filter($adding, static fn (array $named): bool => array_diff_key($named, $ids) === []))];
+        return [array_keys($ids), array_keys(array_diff_key($adding, $staying))];
     }
 
     /** Whether a pending Change set only adds files and waits for nobody, as an import writes it just before it goes live. A person's waits for them: the panel puts it online when they open it again. */

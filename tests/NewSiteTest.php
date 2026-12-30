@@ -53,15 +53,23 @@ final class NewSiteTest extends TestCase
         self::assertFileExists("$this->site/website/content/home/page.json");
     }
 
-    public function testNewLeavesAFolderWithContentAlone(): void
+    /** @return iterable<string, array{string}> */
+    public static function whatIsThere(): iterable
     {
-        mkdir("$this->site/website/content", 0777, true);
+        yield 'Pages' => ['content'];
+        yield 'media records, whose format nobody knows' => ['media'];
+    }
+
+    #[DataProvider('whatIsThere')]
+    public function testNewLeavesAFolderWithContentAlone(string $there): void
+    {
+        mkdir("$this->site/website/$there", 0777, true);
 
         [$exitCode, $stdout] = $this->leporello(['new', 'website']);
 
         self::assertSame(1, $exitCode);
-        self::assertStringContainsString('has a content/ already', $stdout);
-        self::assertSame(['.', '..', 'content'], scandir("$this->site/website"));
+        self::assertStringContainsString("has a $there/ already", $stdout);
+        self::assertSame(['.', '..', $there], scandir("$this->site/website"));
     }
 
     public function testNewThatCannotWriteTakesBackWhatItWrote(): void

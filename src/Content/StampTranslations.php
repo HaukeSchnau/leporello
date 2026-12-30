@@ -90,7 +90,11 @@ final class StampTranslations
                 if (!$translation instanceof \stdClass || !Translations::lacksSource($translation)) {
                     continue;
                 }
-                [$hash, $problem] = in_array($lang, $this->schema->translationLanguages(), true) ? $source($field) : [null, "the Site does not translate into $lang"];
+                [$hash, $problem] = match (true) {
+                    !in_array($lang, $this->schema->translationLanguages(), true) => [null, "the Site does not translate into $lang"],
+                    $translation->value === null => [null, Translations::EMPTY],
+                    default => $source($field),
+                };
                 if ($hash === null) {
                     $this->left[] = ['file' => $file, 'lang' => $lang, 'field' => $field, 'message' => $problem];
                 } else {

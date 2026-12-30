@@ -20,7 +20,7 @@ final class NewSite
     public static function in(string $folder): array
     {
         $site = str_starts_with($folder, '/') ? $folder : getcwd() . "/$folder";
-        foreach (['site', 'content'] as $taken) {
+        foreach (['site', 'content', 'media'] as $taken) {
             if (file_exists("$site/$taken")) {
                 throw new ContentError("$folder has a $taken/ already. leporello new starts a Site where there is none.");
             }

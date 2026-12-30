@@ -12,7 +12,7 @@ final class ColoursTest extends TestCase
 {
     use FixtureSite;
 
-    private const string COLOURS = "->colours(blau: '#1e3a4c', gelb: '#ffd400', creme: '#fffaf1', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)', grau: 'linear-gradient(#000000, #ffffff)', matt: '#8a9aa6', schleier: 'linear-gradient(transparent, var(--blau))', ampel: 'linear-gradient(#ff0000, #008f00)', schwarz: '#000000')";
+    private const string COLOURS = "->colours(blau: '#1e3a4c', gelb: '#ffd400', creme: '#fffaf1', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)', grau: 'linear-gradient(#000000, #ffffff)', matt: '#8a9aa6', schleier: 'linear-gradient(transparent, var(--blau))', ampel: 'linear-gradient(#ff0000, #008f00)', schwarz: '#000000', dunkel: 'linear-gradient(#000000, #111111)')";
     private const string SEITE = "Template::make('seite', 'Seite')->fields(\n            \$titel(),\n";
 
     public function testNamedColoursAreCustomPropertiesOfEveryStylesheetAndPartOfTheDump(): void
@@ -36,6 +36,8 @@ final class ColoursTest extends TestCase
         yield 'the name of a role' => ["bg: '#1e3a4c'", 'colours/bg', "is the name of the Tones' role --bg; choose another name"];
         yield 'no colour' => ["blau: 'navy'", 'colours/blau', 'must be a colour as #rrggbb or a gradient, as in linear-gradient(90deg, #1e3a4c, #b46029), got navy'];
         yield 'more than a value' => ["blau: 'linear-gradient(red, blue); } body { color: red'", 'colours/blau', 'must be a colour as #rrggbb or a gradient, as in linear-gradient(90deg, #1e3a4c, #b46029), got linear-gradient(red, blue); } body { color: red'];
+        yield 'a gradient of colours the contrast check does not read' => ["himmel: 'linear-gradient(90deg, black, rgb(0, 0, 0) 40%, #111111)'", 'colours/himmel', 'names rgb(0, 0, 0) and black in a gradient; write each colour as #rrggbb, or as #rrggbbaa where something shines through'];
+        yield 'a gradient that loads a file' => ["himmel: 'linear-gradient(URL(https://example.org/a.png), #000000, #111111)'", 'colours/himmel', 'must be a colour as #rrggbb or a gradient, as in linear-gradient(90deg, #1e3a4c, #b46029), got linear-gradient(URL(https://example.org/a.png), #000000, #111111)'];
         yield 'a gradient of a colour that is not there' => ["himmel: 'linear-gradient(var(--blau), #ffffff)'", 'colours/himmel', 'uses var(--blau), which is not a colour as #rrggbb in colours()'];
     }
 
@@ -54,6 +56,10 @@ final class ColoursTest extends TestCase
         yield 'text a gradient passes on its way' => ["color: var(--gelb);\n\tbackground: var(--grau);", 'text in var(--gelb) on var(--grau): --grau is as bright as #ffd400 somewhere between its stops, so text there cannot be read'];
         yield 'text lighter than every stop, but not enough' => ["color: var(--matt);\n\tbackground-color: var(--himmel);", 'text in var(--matt) on var(--himmel): --himmel is #3b566a, and #8a9aa6 on it is 2.66:1, below the 4.5:1 WCAG AA needs'];
         yield 'a gradient that gets darker on its way' => ["color: var(--schwarz);\n\tbackground: var(--ampel);", 'text in var(--schwarz) on var(--ampel): --ampel is #705000 between two stops, and #000000 on it is 2.83:1, below the 4.5:1 WCAG AA needs'];
+        yield 'a gradient as an image' => ["color: var(--schwarz);\n\tbackground-image: var(--dunkel);", 'text in var(--schwarz) on var(--dunkel): --dunkel is as bright as #000000 somewhere between its stops, so text there cannot be read'];
+        yield 'a gradient that says how it lies' => ["color: var(--schwarz);\n\tbackground: 0 50% var(--dunkel) no-repeat !important;", 'text in var(--schwarz) on var(--dunkel): --dunkel is as bright as #000000 somewhere between its stops, so text there cannot be read'];
+        yield 'a gradient that is a line under the text' => ["color: var(--schwarz);\n\tbackground: var(--dunkel) 0 100% / 100% 2px no-repeat;", null];
+        yield 'such a line, its size on its own' => ["color: var(--schwarz);\n\tbackground-image: var(--dunkel);\n\tbackground-size: 100% 2px;", null];
         yield 'a pair that reads well' => ["color: var(--blau);\n\tbackground: var(--gelb);", null];
         yield 'a later declaration that takes its place' => ["color: var(--creme);\n\tbackground: var(--gelb);\n\tbackground: var(--blau);", null];
         yield 'halves in two rules, which nobody can pair here' => ["color: var(--creme);\n\t& cite {\n\t\tbackground: var(--gelb);\n\t}", null];
