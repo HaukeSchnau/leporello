@@ -39,11 +39,10 @@ final class SearchIndexTest extends TestCase
         $this->removeSnapshots();
     }
 
-    public function testEachPublishSwitchesToANewVersionAndKeepsTheOneBefore(): void
+    public function testEachPublishSwitchesToANewVersionAndLeavesNothingOfTheOneBefore(): void
     {
         $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
         $first = $this->manifest('de');
-        self::assertNull($first['previous']);
         self::assertSame(1, $first['seq']);
         self::assertSame([$first['version']], $this->versions('de'));
         self::assertSame(['/'], $this->urls('Sommerfest'));
@@ -51,15 +50,14 @@ final class SearchIndexTest extends TestCase
         $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
         $second = $this->manifest('de');
         self::assertNotSame($first['version'], $second['version']);
-        self::assertSame($first['version'], $second['previous']);
-        self::assertEqualsCanonicalizing([$first['version'], $second['version']], $this->versions('de'), 'The version before stays for visitors who loaded the old manifest.');
+        self::assertSame([$second['version']], $this->versions('de'));
+        self::assertFalse($this->tells('search', 'Sommerfest'), 'What a Publish took away is nowhere in public.');
         self::assertSame([], $this->urls('Sommerfest'));
         self::assertSame(['/'], $this->urls('Herbstmarkt'));
 
+        mkdir("$this->site/search/de/0123456789abcdef");
         $this->publish('cs_01JFZ000000000000000000003', self::HOME, 'title', 'Herbstmarkt', 'Wintermarkt');
-        $third = $this->manifest('de');
-        self::assertSame($second['version'], $third['previous']);
-        self::assertEqualsCanonicalizing([$second['version'], $third['version']], $this->versions('de'), 'The next switch deletes the oldest version.');
+        self::assertSame([$this->manifest('de')['version']], $this->versions('de'), 'Nor does one stay that a release before 0.2.0 kept.');
     }
 
     public function testEveryLanguageHasItsOwnIndex(): void
@@ -81,7 +79,6 @@ final class SearchIndexTest extends TestCase
         $after = $this->manifest('de');
         self::assertSame(2, $after['seq']);
         self::assertSame($before['version'], $after['version'], 'A number is not searched, so the index is the same.');
-        self::assertNull($after['previous']);
     }
 
     public function testOnlyTheTextAVisitorReadsOnAListedPageIsSearched(): void
@@ -212,11 +209,7 @@ final class SearchIndexTest extends TestCase
 
         foreach (['search', 'public/search'] as $index) {
             self::assertFalse($this->tells($index, 'Geheimtreffen'), $index);
-            self::assertSame([null, [$this->manifest('de', $index)['version']]], [$this->manifest('de', $index)['previous'], $this->versions('de', $index)]);
         }
-        $offline = $this->manifest('de')['version'];
-        $this->publish('cs_01JFZ000000000000000000004', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
-        self::assertSame($offline, $this->manifest('de')['previous'], 'The next Publish keeps the version before again.');
 
         $this->restore($start);
         $this->writePending($id, self::COURSE, '$status', 'listed', 'draft');
@@ -252,13 +245,12 @@ final class SearchIndexTest extends TestCase
         return array_filter(self::filesIn("$this->site/$index"), static fn (string $bytes): bool => str_contains(str_starts_with($bytes, "\x1f\x8b") ? (string) gzdecode($bytes) : $bytes, $text)) !== [];
     }
 
-    public function testTheExportWritesTheIndexAndKeepsTheVersionBefore(): void
+    public function testTheExportWritesTheIndexAPublishWrites(): void
     {
         $this->leporello(['build']);
         [$exitCode, $stdout] = $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
         self::assertSame(0, $exitCode, $stdout);
         $first = $this->manifest('de', 'public/search');
-        self::assertNull($first['previous']);
         $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => self::NOW]);
         self::assertSame($this->manifest('de')['version'], $first['version']);
         self::assertSame(self::filesIn("$this->site/search/de/{$first['version']}"), self::filesIn("$this->site/public/search/de/{$first['version']}"), 'The same index a Publish writes.');
@@ -266,13 +258,8 @@ final class SearchIndexTest extends TestCase
         $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
         $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
         $second = $this->manifest('de', 'public/search');
-        self::assertSame($first['version'], $second['previous']);
-        self::assertEqualsCanonicalizing([$first['version'], $second['version']], $this->versions('de', 'public/search'));
-        self::assertSame(self::filesIn("$this->site/search/de/{$first['version']}"), self::filesIn("$this->site/public/search/de/{$first['version']}"));
-
-        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
-        $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
-        self::assertEqualsCanonicalizing([$second['version'], $this->manifest('de', 'public/search')['version']], $this->versions('de', 'public/search'));
+        self::assertNotSame($first['version'], $second['version']);
+        self::assertSame([$second['version']], $this->versions('de', 'public/search'));
         self::assertSame(0, $this->manifest('en', 'public/search')['n']);
     }
 
@@ -298,20 +285,19 @@ final class SearchIndexTest extends TestCase
         return array_column($this->search($query)['hits'], 'url');
     }
 
-    /** @return array{version: string, previous: ?string, seq: int, n: int, bucket: int, shards: list<string>} */
+    /** @return array{version: string, seq: int, n: int, bucket: int, shards: list<string>} */
     private function manifest(string $lang, string $index = 'search'): array
     {
         $manifest = self::decode($this->read("$index/$lang/manifest.json"));
-        ['version' => $version, 'previous' => $previous, 'seq' => $seq, 'n' => $n, 'bucket' => $bucket, 'shards' => $shards] = $manifest;
+        ['version' => $version, 'seq' => $seq, 'n' => $n, 'bucket' => $bucket, 'shards' => $shards] = $manifest;
         self::assertIsString($version);
-        self::assertTrue($previous === null || is_string($previous));
         self::assertIsInt($seq);
         self::assertIsInt($n);
         self::assertIsInt($bucket);
         self::assertIsList($shards);
         self::assertContainsOnlyString($shards);
 
-        return ['version' => $version, 'previous' => $previous, 'seq' => $seq, 'n' => $n, 'bucket' => $bucket, 'shards' => $shards];
+        return ['version' => $version, 'seq' => $seq, 'n' => $n, 'bucket' => $bucket, 'shards' => $shards];
     }
 
     /** @return list<string> the version folders on disk */

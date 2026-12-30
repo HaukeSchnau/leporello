@@ -109,7 +109,8 @@ final class LayoutTest extends TestCase
         self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
         self::assertSame("next\n", $this->read('cache/.release'));
         self::assertSame($rules, $this->read('.htaccess'));
-        self::assertSame('next', $this->get('/kontakt/')['headers']['x-leporello-release'] ?? null);
+        $kontakt = $this->get('/kontakt/');
+        self::assertSame(['next', 'nosniff'], [$kontakt['headers']['x-leporello-release'] ?? null, $kontakt['headers']['x-content-type-options'] ?? null]);
         self::assertFileExists("$this->site/cache/kontakt/index.html");
     }
 

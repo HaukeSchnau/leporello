@@ -196,11 +196,11 @@ final readonly class Redact
         Doctor::refreshPdfTitles($this->site);
         // Publish renders the cache again and refreshes the index before it lets go of the lock.
         HtmlCache::of($this->site)?->expire();
-        (new SearchIndex($this->site))->dropPrevious($seq);
+        (new SearchIndex($this->site))->forget($seq);
         $export = new Export($this->site);
         if ($export->exists()) {
             try {
-                $error = $export(keepsPreviousIndex: false)['error'] ?? null;
+                $error = $export()['error'] ?? null;
             } catch (\Throwable $e) {
                 $error = $e->getMessage();
             }
