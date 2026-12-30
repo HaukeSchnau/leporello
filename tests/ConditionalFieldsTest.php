@@ -182,6 +182,65 @@ final class ConditionalFieldsTest extends TestCase
         self::assertSame(['mo', 'fr'], self::at($proposal, 'changes', 2, 'after'), "In the Schema's order.");
     }
 
+    /** @return iterable<string, array{array<string, mixed>, string}> an operation, and where it fills what nobody sees */
+    public static function hiddenValues(): iterable
+    {
+        $rows = [['fields' => ['art' => 'x', 'notiz' => 'Verdeckt']]];
+        yield 'in a list' => [['op' => 'set', 'page' => self::KURS, 'field' => 'reihen', 'value' => $rows], '~changes\[0\]\.value/it_\w+/notiz \(Notiz\): is hidden~'];
+        yield 'in a list of a new Section' => [['op' => 'add_section', 'page' => 'backstube', 'type' => 'hero', 'variant' => 'schlicht', 'tone' => 'hell', 'fields' => ['titel' => 'Neu', 'reihen' => $rows]], '~changes\[0\]\.fields\.reihen/it_\w+/notiz \(Notiz\): is hidden~'];
+        $new = ['op' => 'create_page', 'template' => 'termin', 'path' => 'termine/neu'];
+        $fields = ['title' => 'Neu', 'bild' => 'md_01JFQB00000000000000000000', 'start' => '2027-03-27T10:00', 'ort' => 'backstube'];
+        yield 'on a new Page' => [$new + ['fields' => ['ortsname' => 'Rathaus'] + $fields], '~changes\[0\]\.fields\.ortsname \(Name des Ortes\): is hidden~'];
+        yield 'in a list on a new Page' => [$new + ['fields' => ['reihen' => $rows] + $fields], '~changes\[0\]\.fields\.reihen/it_\w+/notiz \(Notiz\): is hidden~'];
+        yield 'in a Translation of a new Page' => [$new + ['fields' => $fields, 'translations' => ['en' => ['ortsname' => 'Town hall']]], '~changes\[0\]\.translations\.en\.ortsname \(Name des Ortes\): is hidden~'];
+    }
+
+    /** @param array<string, mixed> $change */
+    #[DataProvider('hiddenValues')]
+    public function testAnAssistantFillsNoHiddenFieldWhereverItLies(array $change, string $message): void
+    {
+        $this->withRows();
+
+        self::assertMatchesRegularExpression($message, $this->refusal([$change]));
+    }
+
+    public function testAnAssistantSetsAListAroundAValueThatWasHiddenBefore(): void
+    {
+        $this->withRows();
+        $row = static fn (string $art, string $notiz): array => [['id' => 'it_01JFQ9R0W00000000000000000', 'fields' => ['art' => $art, 'notiz' => $notiz]]];
+        $this->kurs(['ort' => 'backstube', 'reihen' => $row('y', 'Alt')]);
+        $set = ['op' => 'set', 'page' => self::KURS, 'field' => 'reihen'];
+
+        self::assertStringContainsString('is hidden', $this->refusal([$set + ['value' => $row('x', 'Neu')]]));
+        $this->tool('propose_change', ['note' => 'Andere Art', 'changes' => [$set + ['value' => $row('x', 'Alt')]]]);
+        // A Field that starts with a value holds it on a new Page too, though it is hidden there.
+        $this->tool('propose_change', ['note' => 'Neu', 'changes' => [['op' => 'create_page', 'template' => 'termin', 'path' => 'termine/neu', 'fields' => ['title' => 'Neu', 'bild' => 'md_01JFQB00000000000000000000', 'start' => '2027-03-27T10:00', 'ort' => 'backstube']]]]);
+    }
+
+    /** What rests in a hidden Field is nobody's concern until it shows, and then Publish names it. */
+    public function testAHiddenValueThatBreaksARuleIsRefusedOnceItShows(): void
+    {
+        $this->kurs(['ort' => 'backstube', 'ortsname' => 12345]);
+        self::assertSame([[], []], $this->check());
+        self::assertStringContainsString('<p>Ort: Backstube//ohne/.</p>', $this->get('/termine/brotbackkurs/')['body']);
+
+        self::assertSame(
+            [['page' => self::KURS, 'field' => 'ortsname', 'message' => 'must be a string, got 12345', 'code' => 'invalidValue']],
+            $this->publishAnswer([[self::KURS, 'ort', 'backstube', 'anderer']])['problems'] ?? null,
+        );
+    }
+
+    /** Gives the course and the hero a list whose entries have a Field that shows by another, and the course one that starts with a value. */
+    private function withRows(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        $rows = "\\Leporello\\Schema\\Items::make('reihen', 'Reihen')->fields(Select::make('art', 'Art')->options(x: 'X', y: 'Y'), Text::make('notiz', 'Notiz')->when('art', 'y')),";
+        self::replaceIn($schema, "Text::make('raum', 'Raum')", "$rows Text::make('gruss', 'Gruß')->default('Moin')->when('ort', 'anderer'), Text::make('raum', 'Raum')");
+        self::replaceIn($schema, "Text::make('titel', 'Überschrift')->required()->maxLength(70),", "Text::make('titel', 'Überschrift')->required()->maxLength(70), $rows");
+        $this->rebuild();
+        $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig seit 1987');
+    }
+
     public function testAnAssistantSetsAColourAndLeavesTheToneOfASectionThatHasNoneOfItsOwn(): void
     {
         $schema = $this->release() . '/site/schema.php';
