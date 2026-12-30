@@ -342,7 +342,8 @@ final class Access
                 if (!$this->isTheirs($change->page, $set->changes)) {
                     $elsewhere[$file] ??= false;
                 }
-            } elseif ($change->field === '$media' && $change->before === null && $set->reverts() === null) {
+            } elseif ($file === $change->page && $change->field === '$media' && $change->before === null && $set->reverts() === null) {
+                // Only the file itself: its title may be another one's ID.
                 $sentBy[$file] = $set->author;
             }
         }

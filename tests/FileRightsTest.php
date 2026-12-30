@@ -66,6 +66,7 @@ final class FileRightsTest extends TestCase
         'something names it or tells its text' => ['tells', self::HERS_TO_USE, ['library', 'arriving', 'trash']],
         'its own screen' => ['opens', self::HERS, ['library', 'arriving']],
         'its bytes' => ['givesItsBytes', self::HERS_TO_USE, ['library', 'arriving', 'trash']],
+        'its bytes, once a photo called like its ID is on its way' => ['givesItsBytesToANamesake', self::HERS_TO_USE, ['library', 'arriving', 'trash']],
         'the bytes of its old version' => ['givesItsOldBytes', self::HERS, ['library', 'trash']],
         'its history' => ['tellsItsHistory', self::HERS, ['library']],
         'its past in any history' => ['tellsItsPast', self::HERS, ['library', 'trash']],
@@ -376,6 +377,14 @@ final class FileRightsTest extends TestCase
 
     private function givesItsBytes(): bool
     {
+        return $this->bytesOf($this->bytes);
+    }
+
+    private function givesItsBytesToANamesake(): bool
+    {
+        // A file is called like the photo it came as, and an ID in a text is a link to what it names.
+        $this->sent('areas', 'flyer.pdf', more: ['X-Leporello-More' => '1'], name: "$this->file.pdf");
+
         return $this->bytesOf($this->bytes);
     }
 

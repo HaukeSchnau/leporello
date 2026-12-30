@@ -108,7 +108,7 @@ final readonly class Redact
             }
             $rejected = $this->rejectedOrRefuse();
             [$names, $warnings] = $this->isWhole ? [[], []] : $this->olderNames();
-            $rewritten = [];
+            $rewritten = $unnamed = [];
             foreach ($this->log->stored() as $seq => $entry) {
                 if ($this->isWhole && !$this->isAbout($entry)) {
                     continue;
@@ -118,6 +118,7 @@ final readonly class Redact
                     // What the author wrote about these changes may quote the value.
                     unset($redacted->note);
                     $rewritten[$seq] = $redacted;
+                    $unnamed += array_fill_keys(array_diff($this->named($entry), $this->named($redacted)), true);
                 }
             }
             $purge = $field === '$file' || $field === '$media' ? $this->library->oldBytes($record) : [];
@@ -127,7 +128,7 @@ final readonly class Redact
 
             $seqs = array_keys($rewritten);
             $purged = array_map(static fn (string $file) => "media/$record/$file", $purge);
-            $places = $this->lastPlaces($rewritten);
+            $places = $this->lastPlaces($unnamed);
             $changeSet = ChangeSet::redaction(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), [
                 'page' => $record, 'field' => $field, 'reason' => $reason, 'seqs' => $seqs, 'purged' => $purged,
             ] + ($places === [] ? [] : ['places' => $places]), $this->by);
@@ -170,23 +171,25 @@ final readonly class Redact
         return $answer;
     }
 
+    /** @return list<string> the Pages and files that $entry's changes on the record name */
+    private function named(\stdClass $entry): array
+    {
+        return Mentions::in(array_filter(is_array($entry->changes ?? null) ? $entry->changes : [], fn (mixed $change): bool => $change instanceof \stdClass && ($change->page ?? null) === $this->record));
+    }
+
     /**
-     * Where the files were last that the entries about to be rewritten put on a Page. Without it, a photo that only an
-     * erased Page had would look like one that never was on any, which is everybody's (Users\Access).
+     * Where the files were last that the log is about to stop naming. Without it, a photo that only an erased Page had
+     * would look like one that never was on any, which is everybody's (Users\Access).
      *
-     * @param array<int, \stdClass> $rewritten
+     * @param array<string, true> $unnamed by the ID that an entry names no more
      * @return array<string, list<string>>
      */
-    private function lastPlaces(array $rewritten): array
+    private function lastPlaces(array $unnamed): array
     {
         $history = new History($this->site, $this->publish);
         $places = [];
-        foreach (Ids::isMedia($this->record) ? [] : array_keys($rewritten) as $seq) {
-            foreach ($this->log->changeSet($seq)->changes ?? [] as $change) {
-                foreach (array_filter(Mentions::in([$change->before, $change->after]), Ids::isMedia(...)) as $file) {
-                    $places[$file] ??= $history->lastPlaces($file);
-                }
-            }
+        foreach (array_filter(array_keys($unnamed), Ids::isMedia(...)) as $file) {
+            $places[$file] = $history->lastPlaces($file);
         }
 
         return array_filter($places, is_array(...));
