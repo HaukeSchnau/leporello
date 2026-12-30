@@ -191,12 +191,13 @@ final readonly class SearchIndex
         }
         $stale = [];
         foreach (self::languages($dump) as $lang) {
-            $manifest = $this->isCurrent($lang, $seq, $schema) ? self::manifestIn("$this->folder/$lang") : null;
-            if ($manifest === null) {
-                $stale[] = $lang;
-            } else {
+            $manifest = self::manifestIn("$this->folder/$lang");
+            if ($manifest !== null) {
                 // A run that died right after its switch left the version it was about to delete, and a release before this one kept it.
                 $this->removeAllBut("$this->folder/$lang", $manifest['version']);
+            }
+            if (!$this->isCurrent($lang, $seq, $schema)) {
+                $stale[] = $lang;
             }
         }
         if ($stale !== [] && $from !== null && $this->findsTheSame($from, $uses)) {

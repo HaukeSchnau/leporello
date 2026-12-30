@@ -194,6 +194,42 @@ final class SearchIndexTest extends TestCase
         }
     }
 
+    public function testASearchThatReadTheManifestRightBeforeAPublishSearchesTheNewVersion(): void
+    {
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $before = $this->read('search/de/manifest.json');
+        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt am Hafen');
+        $manifest = "$this->site/search/de/manifest.json";
+        rename($manifest, "$manifest.new");
+        // The search waits here, and gets the manifest from before while the one after takes its place.
+        exec('mkfifo ' . escapeshellarg($manifest), $output, $exitCode);
+        self::assertSame(0, $exitCode);
+        $search = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'search', '--lang', 'de', 'Hafen'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->site);
+        self::assertIsResource($search);
+        $pipe = fopen($manifest, 'w');
+        self::assertIsResource($pipe);
+        rename("$manifest.new", $manifest);
+        fwrite($pipe, $before);
+        fclose($pipe);
+
+        $answer = (string) stream_get_contents($pipes[1]);
+
+        self::assertSame(0, proc_close($search), $answer);
+        self::assertStringContainsString('Herbstmarkt am Hafen', $answer);
+    }
+
+    public function testAPublishOfAnUnusedFileAloneDeletesWhatAKilledOneLeft(): void
+    {
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $before = $this->manifest('de');
+        mkdir("$this->site/search/de/0123456789abcdef");
+
+        $this->publish('cs_01JFZ000000000000000000002', 'md_01JFQD00000000000000000000', 'title', 'Preisliste', 'Preise');
+
+        self::assertSame([$before['version'], 2], [$this->manifest('de')['version'], $this->manifest('de')['seq']], 'Only the seq moved.');
+        self::assertSame([$before['version']], $this->versions('de'));
+    }
+
     public function testAPageThatGoesOfflineLeavesNothingOfItInThePublicIndex(): void
     {
         $this->leporello(['build']);

@@ -17,6 +17,7 @@ use Leporello\ContentError;
  * "Schuelerzeitung" into every Page about a "Schule" in the search spike.
  *
  * @phpstan-type Hit array{url: string, title: string, score: float}
+ * @phpstan-type Manifest array{version: string, n: int, avgdl: float, dl: list<int>, bucket: int, shards: list<string>}
  */
 final readonly class Query
 {
@@ -41,6 +42,22 @@ final readonly class Query
     public function __invoke(string $query, bool $typing = false): array
     {
         $manifest = $this->manifest();
+        try {
+            return $this->in($manifest, $query, $typing);
+        } catch (ContentError $e) {
+            // A Publish may have switched since, and deleted the version this one named.
+            $now = $this->manifest();
+
+            return $now['version'] === $manifest['version'] ? throw $e : $this->in($now, $query, $typing);
+        }
+    }
+
+    /**
+     * @param Manifest $manifest
+     * @return array{total: int, hits: list<Hit>, terms: list<string>}
+     */
+    private function in(array $manifest, string $query, bool $typing): array
+    {
         $version = "$this->folder/{$manifest['version']}";
         $shards = array_flip($manifest['shards']);
         $words = Tokens::query($query, $this->lang);
@@ -122,7 +139,7 @@ final readonly class Query
         return $scores;
     }
 
-    /** @return array{version: string, n: int, avgdl: float, dl: list<int>, bucket: int, shards: list<string>} */
+    /** @return Manifest */
     private function manifest(): array
     {
         $json = @file_get_contents("$this->folder/manifest.json");
