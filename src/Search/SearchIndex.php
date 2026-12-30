@@ -22,8 +22,7 @@ use Leporello\TestHooks;
  * `.htaccess` serves it at `/search/`, and in a Site's repository at its root. Each language has
  * its own folder:
  *
- * - `search/<lang>/manifest.json` names the current version, the one before it, and the seq and
- *   Schema it was built from
+ * - `search/<lang>/manifest.json` names the current version, and the seq and Schema it was built from
  * - `search/<lang>/<version>/` holds that version's files (LanguageIndex)
  *
  * Every Publish brings it up to the log's head, under a lock of its own once the Site lock is free
@@ -32,10 +31,9 @@ use Leporello\TestHooks;
  * Otherwise a version is written in full into the temp folder and renamed into place, then the
  * manifest switches to it in one `rename`.
  * A crash before that leaves the old manifest serving the old version, and the next holder of the Site lock
- * sees the index behind the head and builds it again. The version before the current one stays
- * until the next switch, for visitors whose page loaded the old manifest. It is public, so it goes at
- * once when it could tell what is gone: after a redaction (dropPrevious()), and when a Page went offline
- * or was deleted (previous()).
+ * sees the index behind the head and builds it again. A version is public, so the one before goes with the
+ * switch: it would tell anyone who knows its folder what a Publish took away, a Page, a hidden Section or a
+ * sentence. A visitor whose page loaded the old manifest finds it gone, and the search client loads the new one.
  *
  * `storage/search/release` names the release that last saw the index up to date with its own Schema. Another release
  * that goes live brings it up after the answer to its first request (Front). The release before may still be
@@ -82,10 +80,10 @@ final readonly class SearchIndex
         $hides = false;
         foreach (self::languages($dump) as $lang) {
             $manifest = self::manifestIn("$this->folder/$lang");
-            $isDone = $isDone && $manifest !== null && $this->isCurrent($lang, $seq, $schema) && $this->others("$this->folder/$lang", [$manifest['version'], $manifest['previous']]) === [];
+            $isDone = $isDone && $manifest !== null && $this->isCurrent($lang, $seq, $schema) && $this->others("$this->folder/$lang", $manifest['version']) === [];
             // Without a manifest the first build may still be running, and would bring in a Page hidden meanwhile. The
             // entry at $from may be of a Publish that died, which the caller has just finished.
-            $hides = $hides || self::hidSince($this->site, $manifest['seq'] ?? max(0, ($from ?? 1) - 1), ['draft', 'unlisted']);
+            $hides = $hides || self::hidSince($this->site, $manifest['seq'] ?? max(0, ($from ?? 1) - 1));
         }
         if ($isDone) {
             $this->markSeen();
@@ -143,7 +141,7 @@ final readonly class SearchIndex
     {
         @unlink($this->seenFile());
         foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
-            if (self::hidSince($this->site, self::manifestIn($dir)['seq'] ?? 0, ['draft', 'unlisted'])) {
+            if (self::hidSince($this->site, self::manifestIn($dir)['seq'] ?? 0)) {
                 $this->files->removeFolder($dir);
             }
         }
@@ -193,12 +191,13 @@ final readonly class SearchIndex
         }
         $stale = [];
         foreach (self::languages($dump) as $lang) {
-            $manifest = $this->isCurrent($lang, $seq, $schema) ? self::manifestIn("$this->folder/$lang") : null;
-            if ($manifest === null) {
+            $manifest = self::manifestIn("$this->folder/$lang");
+            if ($manifest !== null) {
+                // A run that died right after its switch left the version it was about to delete, and a release before this one kept it.
+                $this->removeAllBut("$this->folder/$lang", $manifest['version']);
+            }
+            if (!$this->isCurrent($lang, $seq, $schema)) {
                 $stale[] = $lang;
-            } else {
-                // A run that died right after its switch left the versions it was about to delete.
-                $this->removeAllBut("$this->folder/$lang", [$manifest['version'], $manifest['previous']]);
             }
         }
         if ($stale !== [] && $from !== null && $this->findsTheSame($from, $uses)) {
@@ -243,27 +242,19 @@ final readonly class SearchIndex
     }
 
     /**
-     * Builds the index at $seq as refresh() does, then deletes every version but the current one: a
-     * version is public, so the one before would keep an erased text for anyone to download. A visitor
-     * whose page loaded the old manifest finds it gone, and the search client loads the new one. The
-     * caller holds the Site lock. Safe to repeat and to cut short.
+     * Builds the index at $seq as refresh() does, and deletes what no build of this release brings up to date any
+     * more: a language the Schema dropped, or all of it when another release is live. After a redaction, whose old
+     * value it may hold. The caller holds the Site lock. Safe to repeat and to cut short.
      */
-    public function dropPrevious(int $seq): void
+    public function forget(int $seq): void
     {
         [$dump, $uses, $schema] = $this->inputs();
         SiteLock::forSearch($this->site)->hold(function () use ($seq, $dump, $uses, $schema): void {
             $this->update($seq, null, $dump, $uses, $schema);
             foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
                 if (!in_array(basename($dir), self::languages($dump), true) || !$this->site->isLive()) {
-                    // The Schema dropped this language, or belongs to a release that is live no more, so nothing here brings its index up to date.
                     $this->files->removeFolder($dir);
-                    continue;
                 }
-                $json = json_decode((string) @file_get_contents("$dir/manifest.json"), true);
-                if (is_array($json) && ($json['previous'] ?? null) !== null) {
-                    $this->changeManifest($dir, ['previous' => null]);
-                }
-                $this->removeAllBut($dir, [is_array($json) ? $json['version'] ?? null : null]);
             }
         }, $this->keepingSiteLock());
     }
@@ -362,13 +353,11 @@ final readonly class SearchIndex
     }
 
     /**
-     * The index for the Export, under `/search/`: each language's current version and its manifest,
-     * and the version the last Export served, copied from it.
+     * The index for the Export, under `/search/`: each language's current version and its manifest.
      *
-     * @param ?string $public the last Export, or null to keep no version from before
-     * @return array{array<string, string>, array<string, string>} bytes by path, and the files to copy by path
+     * @return array<string, string> bytes by path
      */
-    public static function exported(SiteFiles $site, ?string $public): array
+    public static function exported(SiteFiles $site): array
     {
         $dump = self::dump($site);
         $files = new AtomicFiles("$site->content/.changes/tmp");
@@ -376,24 +365,15 @@ final readonly class SearchIndex
         $indexes = self::indexes($site, $dump);
         $seq = self::log($site)->head();
         $files = [];
-        $copies = [];
         foreach ($indexes as $lang => $index) {
-            $last = "$public/" . self::FOLDER . "/$lang";
-            $previous = $public === null ? null : self::previous($site, self::manifestIn($last), $index->version, $last);
             $prefix = '/' . self::FOLDER . "/$lang";
-            $files["$prefix/manifest.json"] = $index->manifest($seq, $schema, $previous);
+            $files["$prefix/manifest.json"] = $index->manifest($seq, $schema);
             foreach ($index->files as $path => $bytes) {
                 $files["$prefix/$index->version/$path"] = $bytes;
             }
-            $kept = $previous === null ? [] : new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("$last/$previous", \FilesystemIterator::SKIP_DOTS));
-            foreach ($kept as $file) {
-                if ($file instanceof \SplFileInfo && $file->isFile()) {
-                    $copies[$prefix . substr($file->getPathname(), strlen($last))] = $file->getPathname();
-                }
-            }
         }
 
-        return [$files, $copies];
+        return $files;
     }
 
     private function isCurrent(string $lang, int $seq, string $schema): bool
@@ -410,7 +390,6 @@ final readonly class SearchIndex
     {
         $dir = "$this->folder/$lang";
         self::ensureFolder($dir);
-        $previous = self::previous($this->site, self::manifestIn($dir), $index->version, $dir);
         if (!is_dir("$dir/$index->version")) {
             $temp = "$this->tmp/" . bin2hex(random_bytes(8)) . '.tmp';
             self::ensureFolder($temp);
@@ -428,58 +407,33 @@ final readonly class SearchIndex
             }
         }
         TestHooks::crashPoint('indexWritten');
-        $this->files->replace("$dir/manifest.json", $index->manifest($seq, $schema, $previous));
+        $this->files->replace("$dir/manifest.json", $index->manifest($seq, $schema));
         TestHooks::crashPoint('indexSwitched');
-        $this->removeAllBut($dir, [$index->version, $previous]);
+        $this->removeAllBut($dir, $index->version);
     }
 
-    /** @param list<mixed> $versions the version folders of $dir that stay */
-    private function removeAllBut(string $dir, array $versions): void
+    /** Deletes every version folder of $dir but $version. */
+    private function removeAllBut(string $dir, string $version): void
     {
-        foreach ($this->others($dir, $versions) as $entry) {
+        foreach ($this->others($dir, $version) as $entry) {
             $this->files->removeFolder("$dir/$entry");
         }
     }
 
-    /**
-     * @param list<mixed> $versions
-     * @return list<string> the folders of $dir besides $versions
-     */
-    private function others(string $dir, array $versions): array
+    /** @return list<string> the folders of $dir besides $version */
+    private function others(string $dir, string $version): array
     {
-        $entries = array_diff(scandir($dir) ?: [], ['.', '..', ...array_filter($versions, is_string(...))]);
+        $entries = array_diff(scandir($dir) ?: [], ['.', '..', $version]);
 
         return array_values(array_filter($entries, static fn (string $entry): bool => is_dir("$dir/$entry")));
     }
 
-    /**
-     * The version a switch to $version keeps: the one $old names, or the one $old kept when it names
-     * $version already, if it is still there. None once a Page went offline or was deleted since $old,
-     * whose title and words it may hold.
-     *
-     * @param array{version: string, previous: ?string, seq: int, schema: string}|null $old the manifest in $dir
-     */
-    private static function previous(SiteFiles $site, ?array $old, string $version, string $dir): ?string
-    {
-        $previous = match (true) {
-            $old === null || self::hidSince($site, $old['seq']) => null,
-            $old['version'] === $version => $old['previous'],
-            default => $old['version'],
-        };
-
-        return $previous !== null && is_dir("$dir/$previous") ? $previous : null;
-    }
-
-    /**
-     * Whether a Page was deleted or got one of $statuses after $seq.
-     *
-     * @param list<string> $statuses
-     */
-    private static function hidSince(SiteFiles $site, int $seq, array $statuses = ['draft']): bool
+    /** Whether a Page went offline, out of the lists or away after $seq. */
+    private static function hidSince(SiteFiles $site, int $seq): bool
     {
         foreach (self::log($site)->since($seq) as [, , $changes]) {
             foreach ($changes as $change) {
-                if (($change->field === Page::STATUS && in_array($change->after, $statuses, true)) || ($change->field === '$page' && $change->after === null)) {
+                if (($change->field === Page::STATUS && in_array($change->after, ['draft', 'unlisted'], true)) || ($change->field === '$page' && $change->after === null)) {
                     return true;
                 }
             }
@@ -493,7 +447,7 @@ final readonly class SearchIndex
         return new ChangeLog("$site->content/.changes/log", new AtomicFiles("$site->content/.changes/tmp"));
     }
 
-    /** @return array{version: string, previous: ?string, seq: int, schema: string}|null the manifest of the language folder $dir */
+    /** @return array{version: string, seq: int, schema: string}|null the manifest of the language folder $dir */
     private static function manifestIn(string $dir): ?array
     {
         $json = @file_get_contents("$dir/manifest.json");
@@ -501,9 +455,8 @@ final readonly class SearchIndex
         if (!is_array($manifest) || !is_string($manifest['version'] ?? null) || !is_int($manifest['seq'] ?? null) || !is_string($manifest['schema'] ?? null)) {
             return null;
         }
-        $previous = $manifest['previous'] ?? null;
 
-        return ['version' => $manifest['version'], 'previous' => is_string($previous) ? $previous : null, 'seq' => $manifest['seq'], 'schema' => $manifest['schema']];
+        return ['version' => $manifest['version'], 'seq' => $manifest['seq'], 'schema' => $manifest['schema']];
     }
 
     /** @return array<mixed> the Schema dump, decoded to arrays */

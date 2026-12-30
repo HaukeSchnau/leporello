@@ -60,10 +60,9 @@ final readonly class Export
     /**
      * Writes the Export to `public/`, or nothing when a Page fails or links to a path only PHP serves.
      *
-     * @param bool $keepsPreviousIndex false after a redaction, whose old value the last search index may hold
      * @return array{manifest: Manifest}|array{error: string, problems: list<Problem>}
      */
-    public function __invoke(bool $keepsPreviousIndex = true): array
+    public function __invoke(): array
     {
         $schema = $this->site->schema();
         $tree = UrlTree::of($this->site);
@@ -101,9 +100,7 @@ final readonly class Export
             $files["{$prefix}404.html"] = $page === null ? $renderer->missing($prefix, false) : $files["{$page}index.html"];
             $files["{$prefix}410.html"] = $page === null ? $renderer->missing($prefix, true) : $files["{$page}index.html"];
         }
-        [$index, $previousIndex] = SearchIndex::exported($this->site, $keepsPreviousIndex ? "$this->root/public" : null);
-        $files += $index;
-        $copies += $previousIndex;
+        $files += SearchIndex::exported($this->site);
         $files['/sitemap.xml'] = $renderer->sitemap();
         $files['/.htaccess'] = self::htaccess($this->queryRules($renderer), $redirects, $translations);
         $copies += $this->media($files['/.htaccess']);

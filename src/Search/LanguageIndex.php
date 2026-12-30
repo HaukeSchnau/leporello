@@ -20,7 +20,7 @@ namespace Leporello\Search;
  *
  * @phpstan-type IndexedPage array{url: string, title: string, text: string}
  * @phpstan-type Stats array{n: int, avgdl: float, dl: list<int>, bucket: int, shards: list<string>}
- * @phpstan-type Manifest array{version: string, previous: ?string, seq: int, schema: string, n: int, avgdl: float, dl: list<int>, bucket: int, shards: list<string>}
+ * @phpstan-type Manifest array{version: string, seq: int, schema: string, n: int, avgdl: float, dl: list<int>, bucket: int, shards: list<string>}
  */
 final readonly class LanguageIndex
 {
@@ -141,6 +141,7 @@ final readonly class LanguageIndex
         foreach ($paths as $path) {
             $files[$path] = (string) @file_get_contents("$dir/{$manifest['version']}/$path");
         }
+        // A release before 0.2.0 named the version before too.
         if (self::version(array_diff_key($manifest, array_flip(['version', 'previous', 'seq', 'schema'])), $files) !== $manifest['version']) {
             return [];
         }
@@ -188,11 +189,10 @@ final readonly class LanguageIndex
      *
      * @param int $seq the Change log's head it was built at
      * @param string $schema the hash of the Schema it was built with
-     * @param ?string $previous the version it replaces, kept for visitors who loaded the manifest before
      */
-    public function manifest(int $seq, string $schema, ?string $previous): string
+    public function manifest(int $seq, string $schema): string
     {
-        return self::json(['version' => $this->version, 'previous' => $previous, 'seq' => $seq, 'schema' => $schema] + $this->stats) . "\n";
+        return self::json(['version' => $this->version, 'seq' => $seq, 'schema' => $schema] + $this->stats) . "\n";
     }
 
     /** @param array{string, string}|null $old the file's bytes in the version before, and what they hold */

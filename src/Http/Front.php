@@ -65,6 +65,8 @@ final class Front
         } else {
             header('Content-Type: text/html; charset=utf-8');
         }
+        // As the webspace's .htaccess does where Apache can: what a Feed or a page says it is, it is.
+        header('X-Content-Type-Options: nosniff');
         // A browser revalidates every time, so a stale page never outlives a Publish or a deadline.
         header('Cache-Control: no-cache');
         // A Deploy's health check reads which release answered.
