@@ -51,7 +51,9 @@ final class IndexNowTest extends TestCase
 
         // Nor does anyone hear of a Page that is only for whoever has its link.
         $this->publishAsAnna(['$status' => 'unlisted']);
-        $this->publishAsAnna(['title' => 'Kurs für Eingeladene']);
+        $this->publishAsAnna(['title' => 'Kurs für Eingeladene', '$path' => 'termine/nur-mit-link']);
+        $this->publishAsAnna(['$status' => 'draft']);
+        $this->publishAsAnna(['$path' => 'termine/geheim']);
         $this->publishAsAnna(['$status' => 'listed']);
         self::assertSame(['/termine/geheim/'], $this->paths(4));
 

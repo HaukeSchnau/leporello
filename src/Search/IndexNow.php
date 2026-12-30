@@ -84,7 +84,7 @@ final readonly class IndexNow
             }
             foreach ($changes as $change) {
                 $touched[$change->page] = ($touched[$change->page] ?? false) || $change->field !== '$sort';
-                if ($change->field === '$status' && $change->before !== 'draft') {
+                if ($change->field === '$status' && $change->before === 'listed') {
                     $hidden[$change->page] = true;
                 }
                 if (self::deletesUnknown($change)) {

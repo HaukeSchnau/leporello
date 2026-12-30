@@ -165,6 +165,28 @@ final class BackupTest extends TestCase
         $this->assertNoSecretIn($stdout . $stderr . $again);
     }
 
+    public function testAnEarlierBackupComesBackByItsId(): void
+    {
+        [$exitCode, $stdout] = $this->backup('2027-03-29T02:00:00Z');
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::decode($stdout)['snapshot'];
+        self::assertIsString($first);
+        $then = $this->snapshotFiles($this->site);
+        $this->publishTitle();
+        self::assertSame(0, $this->backup()[0]);
+        self::assertSame(0, $this->inRepository(['restore'])[0]);
+        self::assertNotSame($then, $this->snapshotFiles($this->repository));
+
+        [$exitCode, $stdout, $stderr] = $this->inRepository(['restore', $first]);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame([$first, '2027-03-29T02:00:00Z'], [self::decode($stdout)['snapshot'], self::decode($stdout)['time']]);
+        self::assertSame($then, $this->snapshotFiles($this->repository));
+        [$exitCode, $stdout] = $this->inRepository(['restore', '0123456789abcdef']);
+        self::assertSame(1, $exitCode);
+        self::assertStringContainsString('holds no snapshot 0123456789abcdef', $stdout);
+    }
+
     public function testRestoringReplacesDamagedMediaAndLeavesTheRestAlone(): void
     {
         $photo = $this->importPhoto();
