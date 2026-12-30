@@ -48,6 +48,7 @@ final class ErasureTest extends TestCase
             ['page' => self::KURS, 'field' => 'untertitel', 'before' => 'Mit ' . self::MARKER, 'after' => 'Mit unserer Bäckerin'],
             ['page' => self::KURS, 'field' => 'untertitel', 'lang' => 'en', 'before' => ['value' => 'With ' . self::MARKER, 'source' => self::source('Mit ' . self::MARKER)], 'after' => ['value' => 'With our baker', 'source' => self::source('Mit unserer Bäckerin')]],
         ]);
+        $this->plantOldIndex('de', 'en');
         $this->plantPending('cs_01JFQ8000000000000000000E3', ['status' => 'rejected', 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000', 'rejectedBy' => 'user:anna', 'rejectedAt' => '2026-12-20T10:00:00Z'], 'Mit unserer Bäckerin', 'Doch mit ' . self::MARKER);
         $this->plantPending('mg_01JFQ8000000000000000000E4', ['status' => 'approved', 'author' => 'system:migrate', 'migration' => '0002-never-committed', 'to' => 2], 'Mit unserer Bäckerin', 'Mit ' . self::MARKER);
         $this->assertCopiesIn([
@@ -79,6 +80,7 @@ final class ErasureTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['media:replace', self::PDF, $this->writePdf()]);
         self::assertSame(0, $exitCode, $stdout);
         $this->publishChanges('cs_01JFQ8000000000000000000F2', [['page' => self::PDF, 'field' => 'title', 'before' => 'Flyer ' . self::MARKER, 'after' => 'Flyer']]);
+        $this->plantOldIndex('de');
         $this->assertCopiesIn(['content/.changes/log', 'media/' . self::PDF, 'public/search', 'search/de', 'storage/doctor/report.json', 'storage/snapshots/' . self::RELEASE . '.zip']);
 
         foreach (['title', '$file'] as $field) {
@@ -137,6 +139,15 @@ final class ErasureTest extends TestCase
         copy("$this->site/content/termine/brotbackkurs/page.json", "$this->site/storage/tmp/pull-0123456789abcdef/content/home/page.json");
         copy("$this->site/content/termine/brotbackkurs/page.json", "$this->site/content/.changes/tmp/0123456789abcdef.tmp");
         $this->ageLeftovers();
+    }
+
+    /** The version of the search index that a release before 0.2.0 kept beside the current one. */
+    private function plantOldIndex(string ...$languages): void
+    {
+        foreach ($languages as $lang) {
+            mkdir("$this->site/search/$lang/0123456789abcdef/f", 0777, true);
+            file_put_contents("$this->site/search/$lang/0123456789abcdef/f/0.gz", (string) gzencode('Mit ' . self::MARKER));
+        }
     }
 
     private function ageLeftovers(): void
