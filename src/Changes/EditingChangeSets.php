@@ -258,13 +258,15 @@ final readonly class EditingChangeSets
      * somewhere. That is every set that may yet go online, with the ends of planned changes (`rv_`). This is the one answer
      * to whether a file may go or belongs to someone else's Page (FileDeletion, Publish, Users\Access).
      *
+     * @param bool $discarded whether a draft that its author discarded and can still bring back counts too
      * @return \Generator<array{string, FieldChange, ChangeSet}> the media ID, the change and its set
      */
-    public function needs(): \Generator
+    public function needs(bool $discarded = false): \Generator
     {
         $ends = array_map(fn (string $file): ?ChangeSet => $this->pendingSet(basename($file, '.json')), glob("$this->changes/pending/rv_*.json") ?: []);
         foreach ([...$this->pending(), ...array_filter($ends)] as $set) {
-            foreach ($set->status === 'rejected' ? [] : $set->changes as $change) {
+            $isOver = $set->status === 'rejected' && !($discarded && $set->isDroppedBy($set->author));
+            foreach ($isOver ? [] : $set->changes as $change) {
                 foreach (array_unique(array_filter([$change->page, ...Mentions::in($change->after)], Ids::isMedia(...))) as $file) {
                     yield [$file, $change, $set];
                 }

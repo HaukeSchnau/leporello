@@ -10,6 +10,7 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
+use Leporello\Changes\Mentions;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
@@ -25,13 +26,20 @@ use Leporello\SiteFiles;
 
 /**
  * What an account may change, decided here and nowhere else. An admin and an editor may change everything. An account
- * for the Areas may change the Pages of the Site's Areas, and every media file that no other Page uses, online or in
- * someone's pending Change set. What visitors see, everyone may read; what isn't online, only who may change it.
+ * for the Areas may change the Pages of the Site's Areas and the files that are known to belong to them. What visitors
+ * see, everyone may read and use; what isn't online, only who may change it.
+ *
+ * A file belongs to the Areas while one of their Pages has it, online or in a pending Change set, and no other Page does.
+ * One that no Page has belongs where it was last (History::lastPlaces()), whether it lies in the library or in the
+ * trash, and to everybody when it was nowhere yet. One that waits for the rest of its upload belongs to who sent it.
+ * Whatever nothing is known of is somebody else's.
  *
  * It is asked twice. PanelApi asks before a route runs, by the Right the route carries (Routes). And whatever writes
  * asks again, under the Site lock: SiteFiles::actingAs() hands the Access to every Publish of that request, which
  * refuses to put anything online, and any draft, that covers() doesn't cover. What goes online at a planned time is asked
  * for whoever approved it (behind()), with what they may change by then.
+ *
+ * @phpstan-type Places array{areas: array<string, true>, elsewhere: array<string, bool>, sentBy: array<string, string>}
  */
 final class Access
 {
@@ -39,9 +47,13 @@ final class Access
     private readonly AtomicFiles $files;
 
     private ?Pages $pages = null;
+    private ?History $history = null;
 
-    /** @var array<string, bool>|null */
-    private ?array $elsewhere = null;
+    /** @var array<string, ?string> by Page */
+    private array $templates = [];
+
+    /** @var Places|null */
+    private ?array $places = null;
 
     private function __construct(private readonly SiteFiles $site, private readonly Account $account)
     {
@@ -78,14 +90,14 @@ final class Access
         return $this->account->id === $account;
     }
 
-    /** @return ?bool whether the account may change $record, a Page, the Site Fields or a media file; null for a Page nobody knows */
+    /** @return ?bool whether the account may change $record, a Page, the Site Fields or a media file; null for one that nobody knows */
     public function mayChange(string $record): ?bool
     {
         if ($this->isWhole()) {
             return true;
         }
         if (Ids::isMedia($record)) {
-            return !isset($this->elsewhere()[$record]);
+            return $this->isOfTheAreas($record);
         }
         $template = $this->templateOf($record);
 
@@ -121,26 +133,31 @@ final class Access
         return $this->isWhole() || $page->status !== 'draft' || $this->isArea($page->template);
     }
 
-    /** Whether the account may choose the file from the library: one it may change, or that visitors see somewhere. */
+    /**
+     * Whether the account may read the file as it is now and put it on its Pages: one that visitors see somewhere, that
+     * a Page of the Areas has already, or that the account may change. One that nobody knows is for Publish to refuse.
+     */
     public function mayUse(string $file): bool
     {
-        return $this->isWhole() || ($this->elsewhere()[$file] ?? true);
+        return $this->isWhole() || ($this->places()['elsewhere'][$file] ?? false) || isset($this->places()['areas'][$file]) || $this->isOfTheAreas($file) !== false;
     }
 
     /**
-     * Whether the account may make every one of $changes.
+     * Whether the account may make every one of $changes: change what each is on, and use every file it names. What a
+     * change says was there before proves nothing, since whoever sends it wrote that too.
      *
      * @param list<FieldChange> $changes
      */
     public function covers(array $changes): bool
     {
         foreach ($this->isWhole() ? [] : $changes as $change) {
-            if ($change->field === '$media' && $change->before === null) {
-                // A new file, or a deleted one that comes back, is on no Page yet.
-                continue;
-            }
-            if (Ids::isMedia($change->page) ? isset($this->elsewhere()[$change->page]) : !$this->isTheirs($change->page, $changes)) {
+            if (Ids::isMedia($change->page) ? $this->isOfTheAreas($change->page) === false : !$this->isTheirs($change->page, $changes)) {
                 return false;
+            }
+            foreach (array_filter(Mentions::in($change->after), Ids::isMedia(...)) as $file) {
+                if (!$this->mayUse($file)) {
+                    return false;
+                }
             }
             if (in_array($change->field, ['$path', UrlTree::SLUG], true) && $this->holdsOthers($change->page)) {
                 return false;
@@ -190,7 +207,8 @@ final class Access
     public function demand(array $changes): void
     {
         // Someone may have published since this request began.
-        $this->elsewhere = $this->pages = null;
+        $this->places = $this->pages = $this->history = null;
+        $this->templates = [];
         if (!$this->covers($changes)) {
             throw new NotYours("The account {$this->account->id} may not change everything this changes.");
         }
@@ -250,6 +268,15 @@ final class Access
     /** The Template of a Page that is live, that someone's draft creates, or that is deleted. */
     private function templateOf(string $page): ?string
     {
+        if (!array_key_exists($page, $this->templates)) {
+            $this->templates[$page] = $this->lookUpTemplateOf($page);
+        }
+
+        return $this->templates[$page];
+    }
+
+    private function lookUpTemplateOf(string $page): ?string
+    {
         $pages = $this->pages();
         if ($pages->pathOf($page) !== null) {
             return $pages->get($page)->template;
@@ -260,38 +287,79 @@ final class Access
                 return $new[1]->template;
             }
         }
-        $history = new History($this->site, Publish::reading($this->site, $this->schema));
-        $seq = $history->deleted()[$page] ?? null;
+        $seq = $this->history()->deleted()[$page] ?? null;
 
-        return $seq === null ? null : $history->page($page, $seq - 1)[0]->template ?? null;
+        return $seq === null ? null : $this->history()->page($page, $seq - 1)[0]->template ?? null;
+    }
+
+    /** @return ?bool whether $file is known to belong to the Areas alone, null when nobody knows such a file */
+    private function isOfTheAreas(string $file): ?bool
+    {
+        ['areas' => $areas, 'elsewhere' => $elsewhere, 'sentBy' => $sentBy] = $this->places();
+        if (isset($elsewhere[$file]) || isset($areas[$file])) {
+            return !isset($elsewhere[$file]);
+        }
+        if (isset($sentBy[$file])) {
+            return People::of($this->site)->who($sentBy[$file])['id'] === $this->account->id;
+        }
+        $last = $this->history()->lastPlaces($file);
+        if ($last === null) {
+            return Library::of($this->site)->holds($file) || $this->history()->of($file) !== [] ? false : null;
+        }
+
+        return array_filter($last, fn (string $page): bool => !$this->isArea($this->templateOf($page) ?? '')) === [];
     }
 
     /**
-     * The files that belong to more than the Areas: a Page of no Area uses them, or someone's pending Change set, or the
-     * end of a planned change, puts them on one.
+     * Where the files are that a Page has, live or by what someone's pending Change set or the end of a planned change
+     * does: on Pages of the Areas, and elsewhere, with whether visitors see them there. And who sent those that wait for
+     * the rest of their upload.
      *
-     * @return array<string, bool> by ID, whether visitors see the file on such a Page
+     * @return Places by media ID
      */
-    private function elsewhere(): array
+    private function places(): array
     {
-        if ($this->elsewhere !== null) {
-            return $this->elsewhere;
+        if ($this->places !== null) {
+            return $this->places;
         }
-        $elsewhere = [];
+        $areas = $elsewhere = $sentBy = $sets = [];
         $pages = $this->pages();
         foreach (array_keys($pages->paths()) as $id) {
             $page = $pages->get($id);
-            foreach ($this->isArea($page->template) ? [] : array_keys(Uses::inPage($page)) as $file) {
-                $elsewhere[$file] = ($elsewhere[$file] ?? false) || $page->status !== 'draft';
+            $uses = Uses::inPage($page);
+            if ($this->isArea($page->template)) {
+                $areas += array_fill_keys(array_keys($uses), true);
+                continue;
+            }
+            $elsewhere += array_fill_keys(array_keys($uses), false);
+            foreach ($page->status === 'draft' ? [] : Uses::seen($uses, $page, $this->schema) as $file) {
+                $elsewhere[$file] = true;
             }
         }
-        foreach ($this->sets()->needs() as [$file, $change, $set]) {
-            if (!Ids::isMedia($change->page) && !$this->isTheirs($change->page, $set->changes)) {
-                $elsewhere[$file] ??= false;
+        foreach ($this->sets()->needs(discarded: true) as [$file, $change, $set]) {
+            if (!Ids::isMedia($change->page)) {
+                array_push($sets, ...($set->status === 'rejected' ? [] : [[$file, $set]]));
+                if (!$this->isTheirs($change->page, $set->changes)) {
+                    $elsewhere[$file] ??= false;
+                }
+            } elseif ($change->field === '$media' && $change->before === null && $set->reverts() === null) {
+                $sentBy[$file] = $set->author;
+            }
+        }
+        // A set that also changes what isn't theirs is not for them to see, and gives them nothing.
+        $isTheirs = fn (ChangeSet $set): bool => array_filter($set->changes, fn (FieldChange $change): bool => Ids::isMedia($change->page) ? isset($elsewhere[$change->page]) : !$this->isTheirs($change->page, $set->changes)) === [];
+        foreach ($sets as [$file, $set]) {
+            if (!isset($areas[$file]) && $isTheirs($set)) {
+                $areas[$file] = true;
             }
         }
 
-        return $this->elsewhere = $elsewhere;
+        return $this->places = ['areas' => $areas, 'elsewhere' => $elsewhere, 'sentBy' => $sentBy];
+    }
+
+    private function history(): History
+    {
+        return $this->history ??= new History($this->site, Publish::reading($this->site, $this->schema));
     }
 
     private function sets(): EditingChangeSets

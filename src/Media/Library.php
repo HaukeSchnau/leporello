@@ -423,12 +423,16 @@ final readonly class Library
         return $images;
     }
 
-    /** The file whose current version has the name $name, and so the same bytes, or null when there is none. */
-    public function named(string $name): ?MediaFile
+    /**
+     * The file whose current version has the name $name, and so the same bytes, or null when there is none.
+     *
+     * @param \Closure(string): bool $isMeant by the file's ID
+     */
+    public function named(string $name, \Closure $isMeant): ?MediaFile
     {
         foreach (glob("$this->folder/md_*/$name") ?: [] as $path) {
             $file = $this->get(basename(dirname($path)));
-            if ($file !== null && $file->file()['name'] === $name) {
+            if ($file !== null && $file->file()['name'] === $name && $isMeant($file->id)) {
                 return $file;
             }
         }

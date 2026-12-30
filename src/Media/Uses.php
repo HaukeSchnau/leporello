@@ -10,7 +10,11 @@ use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Json;
+use Leporello\Schema\Items;
 use Leporello\Schema\Link;
+use Leporello\Schema\SectionType;
+use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 use Leporello\SiteFiles;
 
 /**
@@ -147,6 +151,48 @@ final readonly class Uses
         }
 
         return $uses;
+    }
+
+    /**
+     * Those of the files on $page that visitors see while it is online: not one that only a hidden Section holds, or a
+     * Field that another Field's value hides.
+     *
+     * @param array<string, list<Use>> $uses what inPage() says of $page
+     * @return list<string>
+     */
+    public static function seen(array $uses, Page $page, Site $schema): array
+    {
+        $template = $uses === [] ? null : $schema->template($page->template);
+        if ($template === null) {
+            return [];
+        }
+        $hidden = self::hiddenIn($template, (object) $page->fields(), $schema);
+        $isSeen = static fn (string $field): bool => array_filter($hidden, static fn (string $path): bool => str_starts_with("$field/", "$path/")) === [];
+
+        return array_map(strval(...), array_keys(array_filter($uses, static fn (array $on): bool => array_filter(array_column($on, 'field'), $isSeen) !== [])));
+    }
+
+    /** @return list<string> the paths of what no visitor sees of $values, each Section and Field once */
+    private static function hiddenIn(Template|SectionType|Items $holder, \stdClass $values, Site $schema): array
+    {
+        $paths = array_map(strval(...), array_keys($holder->hidden($values)));
+        foreach (array_diff_key(get_object_vars($values), array_flip($paths)) as $name => $value) {
+            foreach (is_array($value) ? $value : [] as $item) {
+                if (!$item instanceof \stdClass || !is_string($item->id ?? null) || !($item->fields ?? null) instanceof \stdClass) {
+                    continue;
+                }
+                $type = $item->type ?? null;
+                $inner = is_string($type) && $schema->hasSectionType($type) ? $schema->sectionType($type) : $holder->field($name);
+                $found = match (true) {
+                    ($item->hidden ?? false) === true => [null],
+                    $inner instanceof SectionType, $inner instanceof Items => self::hiddenIn($inner, $item->fields, $schema),
+                    default => [],
+                };
+                array_push($paths, ...array_map(static fn (?string $path): string => "$name/$item->id" . ($path === null ? '' : "/$path"), $found));
+            }
+        }
+
+        return $paths;
     }
 
     /**

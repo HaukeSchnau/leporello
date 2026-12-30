@@ -553,7 +553,8 @@ final readonly class PanelApi
     }
 
     /**
-     * Disables the account and ends every session it has, so its next request finds itself logged out.
+     * Disables the account and ends every session it has, so its next request finds itself logged out, and the preview
+     * links it made.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -570,6 +571,7 @@ final readonly class PanelApi
         }
         if ($entry !== null) {
             Sessions::of($this->site)->endAllOf($id);
+            PreviewLinks::of($this->site)->endOf(self::author($entry->account), static fn (): bool => true);
         }
 
         return $this->entry($entry);
@@ -1316,11 +1318,8 @@ final readonly class PanelApi
         $media = [];
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
-            $isTheirs = $access?->mayChange($id) !== false;
-            // A photo of an entry stays in it, also when a Page of somebody else's shows it by now.
-            $isShown = $isTheirs || $access->mayUse($id) || array_filter($uses[$id] ?? [], static fn (array $use): bool => $access->mayChange($use['page']) === true) !== [];
-            if ($file !== null && $isShown) {
-                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []) + ($isTheirs ? [] : ['readOnly' => true]);
+            if ($file !== null && $access?->mayUse($id) !== false) {
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []) + ($access?->mayChange($id) !== false ? [] : ['readOnly' => true]);
             }
         }
 
@@ -1421,8 +1420,14 @@ final readonly class PanelApi
     {
         $on = array_flip(array_column($uses, 'page'));
         $list = isset($on[Page::SITE]) ? [['page' => Page::SITE, 'path' => Template::SITE, 'title' => $this->site->schema()->siteFields()?->label]] : [];
+        unset($on[Page::SITE]);
         foreach ($pages as $path => $page) {
+            if ($on === []) {
+                // Asked for each of thousands of files.
+                break;
+            }
             if (isset($on[$page->id])) {
+                unset($on[$page->id]);
                 $title = $page->field('title');
                 $list[] = ['page' => $page->id, 'path' => (string) $path, 'title' => is_string($title) ? $title : null];
             }

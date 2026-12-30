@@ -17,7 +17,8 @@ use Leporello\TestHooks;
 /**
  * New files in the library, from `media:import` or the panel's upload. Bytes the library has already
  * give the file that has them. For a photo those are the master's, which the same photo always becomes
- * on the same host, so nothing has to be kept about what was sent.
+ * on the same host, so nothing has to be kept about what was sent. A file that the person may not use is not among
+ * them: they get one of their own, and hear nothing of the other.
  *
  * @phpstan-import-type Answer from Publish
  */
@@ -151,7 +152,7 @@ final readonly class Import
     private function add(string $path, string $name, array $new, ?\Closure $note = null): array
     {
         [$version, $bytes] = ImagePipeline::files($path, Upload::check($path, $name), $name);
-        $known = $new[$version['name']] ?? $this->library->named($version['name']);
+        $known = $new[$version['name']] ?? $this->library->named($version['name'], fn (string $id): bool => $this->site->access?->mayUse($id) !== false);
         if ($known !== null) {
             return [$known, false];
         }

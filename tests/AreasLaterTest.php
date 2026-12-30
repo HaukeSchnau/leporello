@@ -183,6 +183,21 @@ final class AreasLaterTest extends TestCase
         self::assertSame([404, 303], [$this->get($old)['status'], $this->get($news)['status']]);
     }
 
+    public function testTheLinksSomeoneMadeEndWithTheirAccount(): void
+    {
+        $links = $this->being('editor', function (): array {
+            $this->draftOn(self::HIDDEN, ['title' => 'Noch von Ben']);
+            $this->draftOn(self::OFEN, ['title' => 'Ofen im Entwurf']);
+
+            return array_map(fn (string $page): string => (string) parse_url(self::text(self::body($this->api('POST', "pages/$page/preview-links")), 'link', 'url'), PHP_URL_PATH), [self::HIDDEN, self::OFEN]);
+        });
+        self::assertSame(303, $this->get($links[1])['status']);
+
+        self::assertSame(200, $this->being('admin', fn (): int => $this->api('POST', "accounts/{$this->ids['editor']}/disable")['status']));
+
+        self::assertSame([404, 404], [$this->get($links[0])['status'], $this->get($links[1])['status']]);
+    }
+
     public function testOfTwoAdminsWhoDoItToEachOtherAtOnceOneStays(): void
     {
         $this->become($this->ids['editor'], 'admin');

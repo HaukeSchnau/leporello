@@ -119,7 +119,7 @@ final class AreasRoleTest extends TestCase
         $set = static fn (string $page): array => ['note' => 'Neuer Titel', 'changes' => [['op' => 'set', 'page' => $page, 'field' => 'title', 'value' => 'Vom Assistenten']]];
 
         self::assertStringContainsString('neuigkeit', $this->toolError('propose_change', $set(self::KURS)));
-        self::assertStringContainsString('not online', $this->toolError('get_page', ['page' => self::HIDDEN]));
+        self::assertSame(str_replace('gibt-es-nicht', 'entwurf', $this->toolError('get_page', ['page' => 'gibt-es-nicht'])), $this->toolError('get_page', ['page' => 'entwurf']), 'It hears nothing of a Page that is not online.');
         self::assertSame([], $this->pendingFiles());
         $site = $this->tool('get_site', new \stdClass());
         self::assertSame([['neuigkeit'], false], [array_column(self::rows($site['templates']), 'name'), in_array(self::HIDDEN, array_column(self::rows($site['pages']), 'id'), true)]);
