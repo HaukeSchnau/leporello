@@ -273,10 +273,12 @@ final class OAuthTest extends TestCase
         self::assertIsString($this->tokens()[0]['revokedAt']);
     }
 
-    public function testAPasswordChangeEndsTheConnectionsRefresh(): void
+    public function testAPasswordChangeEndsEverythingTheOldPasswordGranted(): void
     {
         $tokens = $this->connect();
         $this->tokens();
+        $request = $this->authorization();
+        $code = $this->consent();
 
         $changed = $this->panel('POST', 'password/change', ['Content-Type' => 'application/json'], (string) json_encode(['current' => self::PASSWORD, 'password' => 'Dinkelbrot am Morgen']));
         self::assertSame(200, $changed['status'], $changed['body']);
@@ -284,6 +286,9 @@ final class OAuthTest extends TestCase
         $refresh = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE]);
         self::assertSame(400, $refresh['status'], 'The connection was granted with the old password.');
         self::assertSame('invalid_grant', self::at(self::decode($refresh['body']), 'error'));
+        self::assertSame(401, $this->mcp($tokens['access_token'])['status'], 'Its access token does not last out the hour.');
+        $late = $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'client_id' => $request['client_id'], 'redirect_uri' => $request['redirect_uri'], 'code_verifier' => self::VERIFIER, 'resource' => $this->base() . '/mcp']);
+        self::assertSame([400, 'invalid_grant'], [$late['status'], self::at(self::decode($late['body']), 'error')], 'Nor does a consent on its way become a connection.');
     }
 
     public function testADisabledAccountsConnectionRefreshesOnlyOnceItIsEnabledAgain(): void

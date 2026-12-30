@@ -145,6 +145,21 @@ final class FormTest extends TestCase
         self::assertStringContainsString("Bcc: alle@example.org\r\n\r\n.\r\nRCPT TO:<alle@example.org>", $mail['body'], 'The text stays text.');
     }
 
+    public function testAnAddressNoMailCanGoToIsReportedAllTheSame(): void
+    {
+        $this->startMailbox();
+        $this->clockAt(self::SHOWN_AT);
+        $form = $this->showForm('/', self::KONTAKT);
+        $this->clockAt(self::SHOWN_AT + 20);
+
+        self::assertSame(200, $this->sendForm('/', ['email' => '"ben"@example.org'] + $form + self::MESSAGE)['status']);
+
+        [$mail] = $this->mails(1);
+        self::assertArrayNotHasKey('reply-to', $mail['headers']);
+        self::assertStringContainsString('"ben"@example.org', $mail['body']);
+        self::assertStringNotContainsString('geht an den Absender', $mail['body']);
+    }
+
     public function testAFilledHoneypotIsRejected(): void
     {
         $this->startMailbox();

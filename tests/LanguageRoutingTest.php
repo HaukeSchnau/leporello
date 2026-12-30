@@ -191,8 +191,11 @@ final class LanguageRoutingTest extends TestCase
         rmdir("$this->site/cache/.changed");
         self::assertSame('2026-12-01T08:00:00Z', $this->lastmods()['/termine/']);
 
-        file_put_contents("$this->site/content/kontakt/page.json", str_replace('"status": "listed"', '"status": "draft"', $this->read('content/kontakt/page.json')));
-        self::assertSame(array_diff_key($course, ['/kontakt/' => true]), $this->lastmods(), 'A draft gives nothing away.');
+        $listed = $this->read('content/kontakt/page.json');
+        foreach (['draft', 'unlisted'] as $status) {
+            file_put_contents("$this->site/content/kontakt/page.json", str_replace('"status": "listed"', "\"status\": \"$status\"", $listed));
+            self::assertSame(array_diff_key($course, ['/kontakt/' => true]), $this->lastmods(), "A Page that is $status gives nothing away.");
+        }
 
         // As a prune does.
         unlink("$this->site/content/.changes/log/0000/00000001.json");

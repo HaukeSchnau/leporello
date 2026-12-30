@@ -496,8 +496,8 @@ final readonly class Renderer
         $changed = LastChanges::of($this->site);
         $below = [];
         foreach ($tree->pages() as $at => [$page]) {
-            // A draft's change gives nothing away.
-            for ($path = (string) $at; $path !== '.' && $page->status !== 'draft' && isset($changed[$page->id]); $path = dirname($path)) {
+            // A Page that no list shows gives nothing away.
+            for ($path = (string) $at; $path !== '.' && $page->status === 'listed' && isset($changed[$page->id]); $path = dirname($path)) {
                 $below[$path] = max($below[$path] ?? '', $changed[$page->id]);
             }
         }
