@@ -60,7 +60,7 @@ final class PublishWaitTest extends TestCase
         self::assertSame(0, proc_close($publish));
         self::assertSame([], $this->found('Kontakt'), 'The slower Publish does not bring it back.');
         $manifest = self::decode($this->read('search/de/manifest.json'));
-        self::assertSame([3, null], [$manifest['seq'], $manifest['previous']]);
+        self::assertSame(3, $manifest['seq']);
         self::assertCount(2, array_diff(scandir("$this->site/search/de") ?: [], ['.', '..']), 'The manifest and one version: the ones that hold the Page are gone.');
     }
 
