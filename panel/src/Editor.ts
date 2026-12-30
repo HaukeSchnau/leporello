@@ -1068,7 +1068,7 @@ export const make = (options: {
     } catch {
       // Nothing was stored.
     }
-    uploads.forget(new Set([...seen].filter(([, open]) => Object.keys(Draft.unsaved(open.draft).values).length > 0).map(([page]) => page)))
+    uploads.forget(new Set([...seen.values()].flatMap(({ draft }) => [...Draft.unsavedFiles(draft)])))
   }
 
   /**

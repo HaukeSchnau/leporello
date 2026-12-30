@@ -349,7 +349,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     }
   }
 
-  /** The records whose unsaved edits went with a session that was ended, or null while the browser keeps them. */
+  /** The files that only unsaved edits put on a Page, once those went with a session that was ended; null while the browser keeps them. */
   let forgotten: ReadonlySet<string> | null = null
 
   /**
@@ -359,7 +359,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
   const leftNow = (): ReadonlyArray<LeftFile> =>
     registry.get(uploadsAtom).flatMap((upload) => {
       const { id, key, name, place, list, exchanges, state } = upload
-      const isLoose = state.kind === "done" && exchanges === undefined && forgotten?.has(recordOf(upload) ?? "") === true
+      const isLoose = state.kind === "done" && exchanges === undefined && forgotten?.has(state.file) === true
       if ((exchanges !== undefined && forgotten === null) || (state.kind === "done" && !isLoose) || (state.kind === "failed" && !state.again)) return []
       const fate = state.kind === "held" || isLoose ? "stored" : unsure.has(id) ? "unsure" : "missing"
       return [{ key, name, at: Date.now(), fate, into: list !== undefined ? "list" : place === LIBRARY || exchanges !== undefined ? "library" : "field", title: list?.title ?? null } as const]
@@ -527,9 +527,9 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       }
       for (const kept of left) void goOn(kept).then(() => registry.update(elsewhereAtom, (waiting) => waiting.filter(({ key }) => key !== kept.key)))
     },
-    /** The session was ended, so the browser keeps nothing of it: neither new versions on their way nor the edits of the records in `unsaved`. */
-    forget: (unsaved: ReadonlySet<string>) => {
-      forgotten = unsaved
+    /** The session was ended, so the browser keeps nothing of it: neither new versions on their way nor the edits that put `files` on their Pages. */
+    forget: (files: ReadonlySet<string>) => {
+      forgotten = files
       void Kept.forget(options.account)
     },
     /** Breaks off a file, or takes one that is settled off the list. */

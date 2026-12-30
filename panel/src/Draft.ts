@@ -384,6 +384,15 @@ export const unsaved = (draft: Draft): Unsaved => {
   return { before: Object.fromEntries(keys.map((key) => [key, draft.before[key]])), saved: Object.fromEntries(keys.filter((key) => key in draft.saved).map((key) => [key, draft.saved[key]])), values }
 }
 
+export const filesIn = (text: string): ReadonlySet<string> => new Set(text.match(/md_[0-9A-HJKMNP-TV-Z]{26}/g))
+
+/** The files that only edits the server doesn't hold yet put into the draft. */
+export const unsavedFiles = (draft: Draft): ReadonlySet<string> => {
+  const { before, saved, values } = unsaved(draft)
+  const held = filesIn(JSON.stringify({ ...before, ...saved }))
+  return new Set([...filesIn(JSON.stringify(values))].filter((file) => !held.has(file)))
+}
+
 /** The value of a Translation, stored as `{value, source}`, or null when there is none. */
 export const translatedValue = (stored: unknown): unknown => (Predicate.hasProperty(stored, "value") ? stored.value : null)
 
