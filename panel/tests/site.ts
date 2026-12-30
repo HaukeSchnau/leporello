@@ -440,7 +440,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
     },
     { auto: true },
   ],
-  site: async ({ fixture, outbound, enrolled, ini, pauseAt }, use) => {
+  site: async ({ fixture, outbound, enrolled, ini, pauseAt }, use, info) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
@@ -448,6 +448,11 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
     await layOut(root, smtp.port, fixture)
     const metadata = outbound ? await metadataHosts(root) : null
     const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), LEPORELLO_TEST_PAUSE_AT: pauseAt, ...metadata?.env }, ini)
+    // What PHP wrote to its log, for a test that fails.
+    let log: ReadonlyArray<string> = []
+    server.stderr?.on("data", (chunk: Buffer) => {
+      log = [...log, ...chunk.toString().split("\n").filter((line) => !/^$| (Accepted|Closing|Closed without)/.test(line))].slice(-20)
+    })
     const url = `http://localhost:${port}`
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null
@@ -465,6 +470,8 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         secondFactor: async (page) => {
           await page.getByLabel("Code aus der App auf deinem Handy").fill(await code())
           await page.getByRole("button", { name: "Bestätigen" }).click()
+          // A test that reloads at once would break the login off, whose answer brings the session.
+          await expect(page.getByLabel("Code aus der App auf deinem Handy")).toHaveCount(0)
         },
         assistant: async (tool, args) => {
           if (anna === null) throw new Error("Only an enrolled admin has an Assistant.")
@@ -488,7 +495,11 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         read: (path) => readFile(join(root, path), "utf8"),
         check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
         mails: (count) => readMails(mailbox, count),
-        write: (path, content) => writeFile(join(root, path), content),
+        // In one step, as Leporello writes: a request may be reading the file.
+        write: async (path, content) => {
+          await writeFile(join(root, `${path}.part`), content)
+          await rename(join(root, `${path}.part`), join(root, path))
+        },
         publishAsColleague: async (page, changes) => {
           const id = `cs_01JFQC011EGE${String(++colleagueSets).padStart(14, "0")}`
           const set = {
@@ -517,6 +528,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         },
       })
     } finally {
+      if (info.status !== info.expectedStatus && log.length > 0) console.log(["What the server said:", ...log].join("\n").slice(0, 4000))
       server.kill()
       smtp.server.kill()
       metadata?.hosts.kill()
