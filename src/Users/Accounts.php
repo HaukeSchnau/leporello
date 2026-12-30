@@ -106,19 +106,19 @@ final readonly class Accounts
             if (!is_string($hash) || !hash_equals($hash, hash('sha256', $secret))) {
                 throw new AccountError('The setup secret is wrong. Mint one with leporello setup:secret.');
             }
-            $account = new Account(Ids::new('us'), $email, 'admin');
-            $this->write((object) [
-                'id' => $account->id,
+            $record = (object) [
+                'id' => Ids::new('us'),
                 'email' => $email,
-                'role' => $account->role,
+                'role' => 'admin',
                 'passwordHash' => password_hash($password, ...self::algorithm()),
                 'createdAt' => TestHooks::now(),
                 'disabledAt' => null,
                 'passwordLink' => null,
-            ]);
+            ];
+            $this->write($record);
             unlink($this->setupFile);
 
-            return $account;
+            return self::account($record);
         });
     }
 

@@ -16,8 +16,8 @@ final readonly class Account
         public string $id,
         public string $email,
         public string $role,
-        public ?string $name = null,
-        public string $passwordMark = '',
+        public ?string $name,
+        public string $passwordMark,
     ) {}
 
     /** What colleagues see of the person: their name, or else their address, which tells them who "admin" is. */
