@@ -393,6 +393,12 @@ export const unsavedFiles = (draft: Draft): ReadonlySet<string> => {
   return new Set([...filesIn(JSON.stringify(values))].filter((file) => !held.has(file)))
 }
 
+/** The keys at which the draft says something about a file that the server doesn't hold yet. */
+export const unsavedOnFiles = (draft: Draft): ReadonlyArray<string> => Object.keys(unsaved(draft).values).filter(isFileField)
+
+/** The draft with what the server holds at `keys`. */
+export const withoutUnsaved = (draft: Draft, keys: ReadonlyArray<string>): Draft => ({ ...draft, values: { ...draft.values, ...Object.fromEntries(keys.map((key) => [key, onServer(draft, key)])) } })
+
 /** The value of a Translation, stored as `{value, source}`, or null when there is none. */
 export const translatedValue = (stored: unknown): unknown => (Predicate.hasProperty(stored, "value") ? stored.value : null)
 

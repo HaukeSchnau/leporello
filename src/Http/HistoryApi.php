@@ -201,12 +201,6 @@ final class HistoryApi
         return $set === null || ($changes === [] && $set->changes !== []) ? null : $set->withChanges($changes);
     }
 
-    /** Whether a version from before comes back without $file: it is deleted, or somebody else's by now. */
-    private function isGone(string $file): bool
-    {
-        return !$this->library->holds($file) || $this->site->access?->mayUse($file) === false;
-    }
-
     /** @return list<array{id: string, name: string}> everyone the history names, by name, and who stands for what no person did */
     private function authors(): array
     {
@@ -404,7 +398,7 @@ final class HistoryApi
         [$page, $path] = $then;
         $gone = [];
         foreach (Mentions::in(Pages::json($page)) as $id) {
-            if (Ids::isMedia($id) ? $this->isGone($id) : $this->pages->pathOf($id) === null) {
+            if (Ids::isMedia($id) ? !$this->library->holds($id) : $this->pages->pathOf($id) === null) {
                 $item = Ids::isMedia($id) && !$this->isTheirs($id) ? null : $this->trash->item($id);
                 $gone[] = ['record' => $id, 'title' => $item === null ? null : Trash::title($item['page'] ?? $item['file']), 'trash' => $item !== null];
             }
@@ -412,7 +406,7 @@ final class HistoryApi
 
         return PanelApi::json(200, [
             'seq' => $seq,
-            'page' => Mentions::withoutFiles(Pages::json($page), $this->isGone(...)),
+            'page' => Mentions::withoutFiles(Pages::json($page), fn (string $id): bool => !$this->library->holds($id)),
             'gone' => $gone,
             'what' => $this->words->between($this->pages->get($record), $page),
             'address' => $path !== $this->pages->pathOf($record),
@@ -465,7 +459,7 @@ final class HistoryApi
         try {
             $files = [];
             foreach (Mentions::in(Pages::json($then[0])) as $id) {
-                if (Ids::isMedia($id) && $this->isGone($id)) {
+                if (Ids::isMedia($id) && !$this->library->holds($id)) {
                     $files[$id] = $this->site->access?->mayUse($id) === false ? null : $this->history->deletedMedia($id);
                 }
             }

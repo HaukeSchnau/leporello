@@ -37,26 +37,25 @@ final class FileRightsTest extends TestCase
         'on another Page online' => ['onAnotherPage', self::HERS_TO_USE, 'library'],
         'on an entry and on another Page online' => ['onBoth', self::HERS_TO_USE, 'library'],
         'on an entry and on a hidden Page' => ['onAnEntryAndAHiddenPage', self::HERS_TO_USE, 'library'],
-        'only on a hidden Page' => ['onAHiddenPage', self::NOTHING, 'library'],
-        'once on an entry, now only on a hidden Page' => ['movedToAHiddenPage', self::NOTHING, 'library'],
-        'only in a hidden Section' => ['inAHiddenSection', self::NOTHING, 'library'],
-        'only in a colleague\'s draft' => ['inADraft', self::NOTHING, 'library'],
-        'only in a draft the colleague discarded' => ['inADiscardedDraft', self::NOTHING, 'library'],
-        'only in what a colleague planned' => ['planned', self::NOTHING, 'library'],
-        'on no Page, last on a hidden one' => ['takenOffAHiddenPage', self::NOTHING, 'library'],
-        'on no Page, last on one that is deleted' => ['leftByADeletedPage', self::NOTHING, 'library'],
-        'on no Page, last on one that is erased' => ['leftByAnErasedPage', self::NOTHING, 'library'],
-        'on no Page, once on an entry, last in a Field that is erased' => ['leftByAnErasedField', self::NOTHING, 'library'],
+        'only on a hidden Page' => ['onAHiddenPage', self::HERS_TO_USE, 'library'],
+        'once on an entry, now only on a hidden Page' => ['movedToAHiddenPage', self::HERS_TO_USE, 'library'],
+        'only in a hidden Section' => ['inAHiddenSection', self::HERS_TO_USE, 'library'],
+        'only in a colleague\'s draft' => ['inADraft', self::HERS_TO_USE, 'library'],
+        'only in what a colleague planned' => ['planned', self::HERS_TO_USE, 'library'],
+        'only in a draft the colleague discarded' => ['inADiscardedDraft', self::HERS, 'library'],
+        'on no Page, last on a hidden one' => ['takenOffAHiddenPage', self::HERS, 'library'],
         'on no Page yet, sent by her' => ['sentByHer', self::HERS, 'library'],
         'on no Page yet, sent by a colleague' => ['sentByAColleague', self::HERS, 'library'],
-        'put there by hand' => ['putThereByHand', self::NOTHING, 'library'],
         'arriving, sent by her' => ['arrivingFromHer', self::HERS, 'arriving'],
         'arriving, sent by a colleague' => ['arrivingFromAColleague', self::NOTHING, 'arriving'],
-        'deleted, last on an entry' => ['deletedFromAnEntry', self::HERS, 'trash'],
-        'deleted, never on a Page' => ['deletedUnused', self::HERS, 'trash'],
-        'deleted together with a hidden Page' => ['deletedWithAHiddenPage', self::NOTHING, 'trash'],
-        'deleted together with a hidden Page that is erased' => ['deletedWithAnErasedPage', self::NOTHING, 'trash'],
-        'deleted, last on a hidden Page' => ['deletedAfterAHiddenPage', self::NOTHING, 'trash'],
+        'arriving, and in the colleague\'s draft of an entry' => ['arrivingForAnEntry', self::NOTHING, 'arriving'],
+        'deleted by her' => ['deletedByHer', self::HERS, 'trash'],
+        'deleted by a colleague together with an entry' => ['deletedWithAnEntry', self::HERS, 'trash'],
+        'deleted by a colleague, last on an entry' => ['deletedFromAnEntry', self::NOTHING, 'trash'],
+        'deleted by a colleague, never on a Page' => ['deletedUnused', self::NOTHING, 'trash'],
+        'deleted by a colleague together with a hidden Page' => ['deletedWithAHiddenPage', self::NOTHING, 'trash'],
+        'deleted by a colleague together with a hidden Page that is erased' => ['deletedWithAnErasedPage', self::NOTHING, 'trash'],
+        'deleted by a colleague, last on a hidden Page' => ['deletedAfterAHiddenPage', self::NOTHING, 'trash'],
     ];
 
     /** Each door, with the method that tries it, what the file has to be to her, and where it has to be for the door to open. */
@@ -96,6 +95,8 @@ final class FileRightsTest extends TestCase
 
     /** A Page of no Area that is not online. */
     private const string SECRET = 'pg_01JFQ9GEHE1M20000000000000';
+    /** A second piece of news, which may go. */
+    private const string ENTRY = 'pg_01JFQ9ZWE1TE00000000000000';
 
     private string $file;
     private string $bytes = '';
@@ -108,6 +109,7 @@ final class FileRightsTest extends TestCase
     {
         $this->setUpWebspace();
         $this->writePage('geheim', self::SECRET, 'termin', 'draft', ['title' => 'Personal', 'bild' => self::KURS_PHOTO, 'start' => '2027-05-01T10:00']);
+        $this->writePage('zweite', self::ENTRY, 'neuigkeit', 'listed', ['title' => 'Die zweite', 'datum' => '2027-01-21']);
         $this->openNewsRoom();
         $this->token = $this->createToken(publish: true, as: ['account' => $this->ids['areas'], 'email' => self::RITA, 'password' => self::THEIR_PASSWORD] + $this->as['areas'])[0];
     }
@@ -217,12 +219,6 @@ final class FileRightsTest extends TestCase
         $this->publishes('editor', self::SECRET, ['bild' => self::KURS_PHOTO]);
     }
 
-    private function leftByADeletedPage(): void
-    {
-        $this->onAHiddenPage();
-        $this->removes('editor', self::SECRET, 'geheim');
-    }
-
     private function sentByHer(): void
     {
         $this->made('areas');
@@ -231,19 +227,6 @@ final class FileRightsTest extends TestCase
     private function sentByAColleague(): void
     {
         $this->made('editor');
-    }
-
-    private function leftByAnErasedPage(): void
-    {
-        $this->leftByADeletedPage();
-        $this->erases(self::SECRET, '$page');
-    }
-
-    private function leftByAnErasedField(): void
-    {
-        $this->movedToAHiddenPage();
-        $this->publishes('editor', self::SECRET, ['bild' => self::KURS_PHOTO]);
-        $this->erases(self::SECRET, 'bild');
     }
 
     private function deletedWithAnErasedPage(): void
@@ -256,13 +239,6 @@ final class FileRightsTest extends TestCase
     {
         [$exitCode, $stdout, $stderr] = $this->leporello(['redact', $record, $field, 'Löschantrag']);
         self::assertSame(0, $exitCode, $stdout . $stderr);
-    }
-
-    private function putThereByHand(): void
-    {
-        $this->file = 'md_01JFQB0HAND000000000000000';
-        $this->copyPhoto(self::KURS_PHOTO, $this->file, self::NOW);
-        $this->bytes = $this->oldBytes = $this->current();
     }
 
     private function arrivingFromHer(): void
@@ -284,22 +260,46 @@ final class FileRightsTest extends TestCase
 
     private function deletedUnused(): void
     {
+        $this->made('editor');
+        $this->deleted('editor');
+    }
+
+    private function deletedByHer(): void
+    {
         $this->made('areas');
         $this->deleted('areas');
+    }
+
+    private function deletedWithAnEntry(): void
+    {
+        $this->made('editor');
+        $this->publishes('editor', self::ENTRY, ['foto' => $this->file]);
+        $this->deletedWith(self::ENTRY, 'zweite');
+    }
+
+    private function arrivingForAnEntry(): void
+    {
+        $this->arriving('editor');
+        $this->being('editor', fn (): string => $this->draftOn(self::OFEN, ['foto' => $this->file]));
     }
 
     private function deletedWithAHiddenPage(): void
     {
         $this->onAHiddenPage();
-        $this->being('editor', function (): void {
-            $page = self::body($this->api('GET', 'pages/' . self::SECRET))['page'];
-            $gone = $this->api('PUT', 'pages/' . self::SECRET . '/change-set', ['rev' => 0, 'changes' => [
+        $this->deletedWith(self::SECRET, 'geheim');
+    }
+
+    private function deletedWith(string $record, string $path): void
+    {
+        $this->being('editor', function () use ($record, $path): void {
+            $page = self::body($this->api('GET', "pages/$record"))['page'];
+            $gone = $this->api('PUT', "pages/$record/change-set", ['rev' => 0, 'changes' => [
                 ['field' => '$page', 'before' => $page, 'after' => null],
-                ['field' => '$path', 'before' => 'geheim', 'after' => null],
+                ['field' => '$path', 'before' => $path, 'after' => null],
                 ['page' => $this->file, 'field' => '$media', 'before' => self::decode($this->read("media/$this->file/media.json")), 'after' => null],
             ]]);
             self::assertSame(200, $gone['status'], $gone['body']);
-            $this->publishDraftOn(self::SECRET);
+            $this->publishDraftOn($record);
         });
     }
 
@@ -494,8 +494,7 @@ final class FileRightsTest extends TestCase
 
     private function knowsTheSameBytes(): bool
     {
-        $bytes = $this->file === 'md_01JFQB0HAND000000000000000' ? null : 'foto-neu.jpg';
-        $sent = $this->sent('areas', $bytes ?? 'foto.jpg');
+        $sent = $this->sent('areas', 'foto-neu.jpg');
         self::assertContains($sent['status'], [200, 201], $sent['body']);
         $isThat = self::text(self::body($sent), 'media', 'id') === $this->file;
         self::assertSame($isThat, $this->holds(self::NOW, $sent['body']));

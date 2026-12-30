@@ -1082,7 +1082,7 @@ final readonly class PanelApi
         $siteFields = null;
         if ($schema->siteFields() !== null && $pages->pathOf(Page::SITE) !== null) {
             $page = $pages->get(Page::SITE);
-            $draft = $drafts[Page::SITE] ?? null;
+            $draft = $readOnly(Template::SITE) === [] ? $drafts[Page::SITE] ?? null : null;
             // Its preview is the home Page, so that is where to see it online.
             $siteFields = $readOnly(Template::SITE) + ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
                 + ['urls' => (object) $tree->urls('home')] + $translations($page, $draft) + $this->draft($sets, $draft);
@@ -1318,7 +1318,7 @@ final readonly class PanelApi
         $media = [];
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
-            if ($file !== null && $access?->mayUse($id) !== false) {
+            if ($file !== null) {
                 $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []) + ($access?->mayChange($id) !== false ? [] : ['readOnly' => true]);
             }
         }

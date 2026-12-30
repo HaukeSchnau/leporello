@@ -66,6 +66,7 @@ final class AreasContentsTest extends TestCase
         $this->become($this->ids['editor'], 'areas');
 
         self::assertStringNotContainsString('Abfindung', $this->toolError('get_proposal', ['id' => $id]));
+        self::assertSame([], $this->tool('get_site', new \stdClass())['openProposals'] ?? null);
         $version = ['note' => 'Test', 'changes' => [['op' => 'set', 'page' => self::HIDDEN, 'version' => 'geraten', 'field' => 'gibt-es-nicht', 'value' => 'x']]];
         self::assertStringContainsString('Nothing was changed', $this->toolError('propose_change', $version), 'Asked before the Page is read.');
     }

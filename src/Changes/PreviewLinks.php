@@ -39,7 +39,7 @@ final readonly class PreviewLinks
     public static function of(SiteFiles $site): self
     {
         $schema = $site->schema();
-        $sets = static fn (): EditingChangeSets => new EditingChangeSets($site->content, $schema, Publish::reading($site, $schema));
+        $sets = static fn (): EditingChangeSets => new EditingChangeSets($site->content, $schema, Publish::of($site, $schema));
 
         return new self($site->storage('preview-links'), Pending::in($site->content, $schema->sourceLanguage()), new AtomicFiles($site->storage('tmp')), static fn (string $author, string $page): ?ChangeSet => $sets()->of($author, $page));
     }

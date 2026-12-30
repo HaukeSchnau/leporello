@@ -43,7 +43,7 @@ trait NewsRoom
                     ),
 
             PHP, (string) file_get_contents($schema)));
-        file_put_contents($this->release() . '/site/templates/neuigkeit.php', "<?php /** @var \Site\NeuigkeitPage \$page */ ?>\n<!doctype html><html lang=\"de\"><head><title>x</title></head><body><h1><?= \$page->title ?></h1></body></html>\n");
+        file_put_contents($this->release() . '/site/templates/neuigkeit.php', "<?php /** @var \Site\NeuigkeitPage \$page */ ?>\n<!doctype html><html lang=\"de\"><head><title>x</title></head><body><h1><?= \$page->title ?></h1><?= \$page->foto->img() ?></body></html>\n");
         [$exitCode, $stdout] = $this->leporello(['build']);
         Assert::assertSame(0, $exitCode, $stdout);
         $this->writePage('ofen', self::OFEN, 'neuigkeit', 'listed', ['title' => 'Neuer Ofen', 'datum' => '2027-01-20', 'foto' => self::OFEN_PHOTO]);

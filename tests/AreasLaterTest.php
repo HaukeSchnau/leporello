@@ -183,6 +183,29 @@ final class AreasLaterTest extends TestCase
         self::assertSame([404, 303], [$this->get($old)['status'], $this->get($news)['status']]);
     }
 
+    public function testALinkShowsNothingOfAPhotoThatItsAuthorMayNoLongerDescribe(): void
+    {
+        $this->publishes('editor', self::OFEN, ['foto' => self::KURS_PHOTO]);
+        $link = $this->being('editor', function (): string {
+            $saved = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Ofen im Entwurf'], ['page' => self::KURS_PHOTO, 'field' => 'alt', 'before' => 'Anna Möwe vor der Backstube', 'after' => 'Noch von Ben']]]);
+            self::assertSame(200, $saved['status'], $saved['body']);
+
+            return (string) parse_url(self::text(self::body($this->api('POST', 'pages/' . self::OFEN . '/preview-links')), 'link', 'url'), PHP_URL_PATH);
+        });
+        $shows = function () use ($link): array {
+            $opened = $this->get($link);
+            self::assertSame(303, $opened['status']);
+            $body = $this->request('GET', $opened['headers']['location'], ['Cookie' => explode(';', $opened['headers']['set-cookie'])[0]])['body'];
+
+            return [str_contains($body, 'Ofen im Entwurf'), str_contains($body, 'Noch von Ben')];
+        };
+        self::assertSame([true, true], $shows());
+
+        $this->become($this->ids['editor'], 'areas');
+
+        self::assertSame([true, false], $shows());
+    }
+
     public function testTheLinksSomeoneMadeEndWithTheirAccount(): void
     {
         $links = $this->being('editor', function (): array {

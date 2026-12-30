@@ -1320,6 +1320,8 @@ export const make = (options: {
     }
     // The record's own draft is as this tab saw it: what is new is what the person wrote elsewhere about a file the Page shows.
     const isAboutAFile = now !== undefined && now !== null && now.id === shown.draft.changeSet && now.rev === shown.draft.rev
+    // Or somebody else's Page shows it by now, and then the library says so.
+    if (isAboutAFile) Library.refresh(registry)
     return open(
       page,
       isAboutAFile
@@ -1426,6 +1428,19 @@ export const make = (options: {
         tellLeft(before.page)
         return null
       }
+    }
+    const onFiles = result.failure._tag === "Api.Refused" && result.failure.status === 403 ? Draft.unsavedOnFiles(before.draft) : []
+    if (onFiles.length > 0) {
+      // Somebody else's Page has the photo too by now, so what the person writes on it has no place in this draft. The rest has.
+      registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.withoutUnsaved(draft, onFiles)))
+      Library.refresh(registry)
+      const words = onFiles.map((key) => before.draft.values[key]).filter((value) => Predicate.isString(value) && value !== "")
+      registry.set(
+        noticeAtom,
+        `Ein Foto oder Dokument dieser Seite steht inzwischen auch auf einer anderen Seite. ${words.length === 0 ? "" : `Nicht gespeichert ist, was du dazu geschrieben hast: ${words.map((text) => `„${text}“`).join(", ")}. `}${result.failure.message}`,
+      )
+      again = true
+      return null
     }
     switch (result.failure._tag) {
       case "Api.Stale":

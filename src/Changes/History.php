@@ -22,10 +22,7 @@ use Leporello\SiteFiles;
  * it up at once write the same, and a `redact` leaves nothing in it. What a record held comes from the
  * log each time, backwards from the record as it is now: each entry since gives its `before` back.
  *
- * It also holds the Pages each file was on last, by their IDs, so that a file on no Page any more is still known to
- * belong to somebody (Users\Access).
- *
- * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>, authors: array<string, list<int>>, places: array<string, list<string>>}
+ * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>, authors: array<string, list<int>>, writers: true}
  */
 final class History
 {
@@ -80,16 +77,6 @@ final class History
         arsort($deleted);
 
         return $deleted;
-    }
-
-    /**
-     * The Pages that had $file by the last entry that put it on one, took it off or deleted it together with one.
-     *
-     * @return ?list<string> none when it came and was on no Page since, null when the log doesn't know the file
-     */
-    public function lastPlaces(string $file): ?array
-    {
-        return $this->index()['places'][$file] ?? null;
     }
 
     /** Whether the entry that deleted $record holds no value of it any more. */
@@ -315,7 +302,7 @@ final class History
         $oldest = $this->log->oldest();
         $index = $this->stored($head, $oldest);
         $fresh = $index === null;
-        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => [], 'authors' => [], 'places' => []];
+        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => [], 'authors' => [], 'writers' => true];
         for ($seq = $index['seq'] + 1; $seq <= $head; $seq++) {
             $set = $this->log->changeSet($seq);
             if ($set === null) {
@@ -336,7 +323,7 @@ final class History
         // An empty log has no entry the index could be known by, and costs nothing to read.
         if ($fresh && $head > 0) {
             SiteFiles::storageBeside($this->site->content, 'state');
-            $this->files->replace($this->file, json_encode(['records' => (object) $index['records'], 'deleted' => (object) $index['deleted'], 'authors' => (object) $index['authors'], 'places' => (object) $index['places']] + $index, JSON_THROW_ON_ERROR));
+            $this->files->replace($this->file, json_encode(['records' => (object) $index['records'], 'deleted' => (object) $index['deleted'], 'authors' => (object) $index['authors']] + $index, JSON_THROW_ON_ERROR));
         }
 
         return $this->index = $index;
@@ -363,14 +350,7 @@ final class History
                 $index['authors'][$person][] = $seq;
             }
         }
-        $on = [];
         foreach ($set->changes as $change) {
-            foreach (Ids::isMedia($change->page) ? [] : array_filter(Mentions::in([$change->before, $change->after]), Ids::isMedia(...)) as $file) {
-                $on[$file][$change->page] = $change->page;
-            }
-            if ($change->field === '$media' && $change->before === null && $set->reverts() === null) {
-                $index['places'][$change->page] ??= [];
-            }
             if (($index['records'][$change->page][count($index['records'][$change->page] ?? []) - 1] ?? null) !== $seq) {
                 $index['records'][$change->page][] = $seq;
             }
@@ -381,7 +361,6 @@ final class History
                 }
             }
         }
-        $index['places'] = $set->erasedPlaces() + array_map(array_values(...), $on) + $index['places'];
 
         return $index;
     }
@@ -394,8 +373,8 @@ final class History
         if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null) || !is_array($index['erased'] ?? null) || !is_array($index['authors'] ?? null)) {
             return null;
         }
-        if (!is_array($index['places'] ?? null)) {
-            // From a release that did not say where files were.
+        if (($index['writers'] ?? null) !== true) {
+            // From a release that named only who put an entry online.
             return null;
         }
         if ($index['seq'] < 1 || $index['seq'] > $head || $index['seq'] < $oldest || $this->log->changeSet($index['seq'])?->id !== $index['id']) {

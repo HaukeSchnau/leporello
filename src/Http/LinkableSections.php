@@ -38,7 +38,8 @@ final class LinkableSections
 
     private static function text(Site $schema, string $type, mixed $fields): ?string
     {
-        foreach ($fields instanceof \stdClass ? get_object_vars($fields) : [] as $name => $value) {
+        // A Field that another one's value hides says nothing on the Page.
+        foreach ($fields instanceof \stdClass ? array_diff_key(get_object_vars($fields), $schema->sectionType($type)->hidden($fields)) : [] as $name => $value) {
             if (is_string($value) && $schema->sectionType($type)->field((string) $name) instanceof Text) {
                 return $value;
             }

@@ -114,7 +114,8 @@ final readonly class EditingChangeSets
     /**
      * The drafts of $author's that make up their draft of $record: that of the record, and for a Page those of the
      * files it shows as that draft has it (goesWithAPage()). A file that a colleague took off the Page is not among
-     * them any more, and neither is one whose new version waits.
+     * them any more, and neither is one whose new version waits, or one that $author may not change by now, since
+     * somebody else's Page has it too.
      *
      * @return list<ChangeSet> that of the record first, then by the files' IDs
      */
@@ -122,15 +123,10 @@ final readonly class EditingChangeSets
     {
         $sets = $this->pending();
         $own = self::among($sets, $author, $record);
-        $parts = $own === null ? [] : [$own];
-        foreach ($this->shownBy($record, $own->changes ?? []) as $file) {
-            $ofFile = self::among($sets, $author, $file);
-            if ($ofFile !== null && $this->goesWithAPage($ofFile)) {
-                $parts[] = $ofFile;
-            }
-        }
+        $ofFiles = array_filter(array_map(static fn (string $file): ?ChangeSet => self::among($sets, $author, $file), $this->shownBy($record, $own->changes ?? [])));
+        $access = $ofFiles === [] ? null : $this->publish->accessOf($author);
 
-        return $parts;
+        return [...($own === null ? [] : [$own]), ...array_values(array_filter($ofFiles, fn (ChangeSet $ofFile): bool => $this->goesWithAPage($ofFile) && $access?->covers($ofFile->changes) !== false))];
     }
 
     /**
@@ -258,15 +254,13 @@ final readonly class EditingChangeSets
      * somewhere. That is every set that may yet go online, with the ends of planned changes (`rv_`). This is the one answer
      * to whether a file may go or belongs to someone else's Page (FileDeletion, Publish, Users\Access).
      *
-     * @param bool $discarded whether a draft that its author discarded and can still bring back counts too
      * @return \Generator<array{string, FieldChange, ChangeSet}> the media ID, the change and its set
      */
-    public function needs(bool $discarded = false): \Generator
+    public function needs(): \Generator
     {
         $ends = array_map(fn (string $file): ?ChangeSet => $this->pendingSet(basename($file, '.json')), glob("$this->changes/pending/rv_*.json") ?: []);
         foreach ([...$this->pending(), ...array_filter($ends)] as $set) {
-            $isOver = $set->status === 'rejected' && !($discarded && $set->isDroppedBy($set->author));
-            foreach ($isOver ? [] : $set->changes as $change) {
+            foreach ($set->status === 'rejected' ? [] : $set->changes as $change) {
                 foreach (array_unique(array_filter([$change->page, ...Mentions::in($change->after)], Ids::isMedia(...))) as $file) {
                     yield [$file, $change, $set];
                 }

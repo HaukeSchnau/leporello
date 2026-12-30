@@ -62,6 +62,22 @@ final class AreasRoleTest extends TestCase
         self::assertArrayNotHasKey('readOnly', $listed[self::OFEN_PHOTO]);
     }
 
+    public function testHerEntryGoesOnlineWithoutWhatSheWroteOnAPhotoThatIsElsewhereByNow(): void
+    {
+        $photo = $this->newPhoto('areas');
+        $this->publishes('areas', self::OFEN, ['foto' => $photo]);
+        $saved = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Der neue Ofen'], ['page' => $photo, 'field' => 'caption', 'before' => null, 'after' => 'Von Rita']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $this->publishes('editor', self::KURS, ['bild' => $photo]);
+
+        $draft = self::body($this->api('GET', 'pages/' . self::OFEN))['changeSet'] ?? null;
+
+        self::assertIsArray($draft);
+        self::assertSame([['title'], []], [array_column(self::rows($draft['changes']), 'field'), $draft['with']]);
+        $this->publishDraftOn(self::OFEN);
+        self::assertSame(['Der neue Ofen', null], [self::text(self::decode($this->read('content/ofen/page.json')), 'fields', 'title'), $this->says($photo, 'caption')]);
+    }
+
     public function testHerPhotoIsNoLongerHersOnceSomebodyPutsItElsewhere(): void
     {
         $photo = $this->newPhoto('areas');
