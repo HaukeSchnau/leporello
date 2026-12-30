@@ -113,7 +113,8 @@ final readonly class Restic
         if ($snapshot !== 'latest' && preg_match('/\A[0-9a-f]{8,64}\z/', $snapshot) !== 1) {
             throw new ContentError("$snapshot is no snapshot: name one by its ID, as leporello backup printed it, or restore the latest.");
         }
-        $found = $this->snapshots($snapshot === 'latest' ? [] : [$snapshot])[0] ?? null;
+        // restic takes no ID beside the options that keep to this Site's snapshots.
+        $found = array_values(array_filter($this->snapshots(), static fn (array $one): bool => $snapshot === 'latest' || str_starts_with($one['id'], $snapshot)))[0] ?? null;
         if ($found === null) {
             throw new ContentError($snapshot === 'latest' ? "The backup repository holds no snapshot of $this->host." : "The backup repository holds no snapshot $snapshot of $this->host.");
         }
@@ -152,12 +153,11 @@ final readonly class Restic
      * The Site's snapshots, the newest first. restic's own `--latest` counts per folder backed up, and
      * each night's is another.
      *
-     * @param list<string> $ids only these, or all
      * @return list<array{id: string, time: int}> each one's full ID and Unix time
      */
-    private function snapshots(array $ids = []): array
+    private function snapshots(): array
     {
-        $snapshots = json_decode($this->run(['snapshots', '--json', ...$this->filter(), ...$ids]), true);
+        $snapshots = json_decode($this->run(['snapshots', '--json', ...$this->filter()]), true);
         $found = [];
         foreach (is_array($snapshots) ? $snapshots : [] as $snapshot) {
             if (is_array($snapshot) && is_string($snapshot['id'] ?? null) && is_string($snapshot['time'] ?? null)) {

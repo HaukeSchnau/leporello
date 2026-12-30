@@ -19,8 +19,8 @@ use Leporello\Users\AssistantTokens;
  *
  * A refresh token works once. Using it retires the token's secret and gives out a new secret and a
  * new refresh token. A used refresh token that comes back means a copy is out there, so the whole
- * connection is revoked. A password change ends every refresh token of the account, since the
- * connection was granted with the old password, and a disabled account refreshes nothing until an
+ * connection is revoked. A password change ends every connection of the account, since each was
+ * granted with the old password, and a disabled account refreshes nothing until an
  * admin enables it again.
  */
 final readonly class Grants
@@ -159,15 +159,16 @@ final readonly class Grants
         return $until;
     }
 
-    /** Ends every refresh token of the account, as a password change does. */
+    /** Ends whatever the account granted, as a password change does: each connection, and each consent whose code is still on its way. */
     public function endAllOf(string $accountId): void
     {
-        foreach (glob("$this->refreshes/*.json") ?: [] as $file) {
+        foreach ([...glob("$this->codes/*.json") ?: [], ...glob("$this->refreshes/*.json") ?: []] as $file) {
             $record = json_decode((string) @file_get_contents($file));
             if ($record instanceof \stdClass && ($record->account ?? null) === $accountId) {
                 @unlink($file);
             }
         }
+        AssistantTokens::of($this->site)->expireConnections($accountId);
     }
 
     private function issueRefresh(string $accountId, string $tokenId, string $clientId): string

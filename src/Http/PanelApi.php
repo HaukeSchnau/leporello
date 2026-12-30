@@ -712,8 +712,8 @@ final readonly class PanelApi
     }
 
     /**
-     * Ends everything the old password opened, every session and every OAuth connection's refresh
-     * token, and starts a fresh session for this device in place of $sessionId, at $stage.
+     * Ends everything the old password opened, every session and every OAuth connection, and starts
+     * a fresh session for this device in place of $sessionId, at $stage.
      *
      * @return array{int, string, array<string, string>}
      */

@@ -35,7 +35,7 @@ final class PrivateFiles
         // One-time or per-Deploy secrets.
         'setup.json', DeployToken::SECRET_FILE, Migrate::ROLLBACK_FILE,
         // Counters, locks and what the Site works out again.
-        'throttle', 'mail', 'tick', 'token-use', 'doctor', 'search', 'state', 'tmp', 'accounts.lock', 'tokens.lock',
+        'throttle', 'mail', 'tick', 'token-use', 'doctor', 'search', 'indexnow', 'state', 'tmp', 'accounts.lock', 'tokens.lock',
         // Copies of the Content for a rollback here, and the nightly job's own folder.
         'snapshots', 'backup', 'restored',
     ];

@@ -140,6 +140,18 @@ final readonly class AssistantTokens
         });
     }
 
+    /** Ends the hour of every token that OAuth gave the account's connections. A token someone made by hand has no end and stays. */
+    public function expireConnections(string $accountId): void
+    {
+        $this->locked(function () use ($accountId): void {
+            foreach ($this->all() as $hash => $token) {
+                if ($token->accountId === $accountId && $token->expiresAt !== null && $token->revokedAt === null && !self::expired($token)) {
+                    $this->write($hash, new AssistantToken($token->id, $token->accountId, $token->name, $token->publish, $token->createdAt, null, gmdate('Y-m-d\TH:i:s\Z')));
+                }
+            }
+        });
+    }
+
     /** Sets the publish switch of the account's token $id, or returns null when the account has no such token or it is revoked. */
     public function setPublish(string $accountId, string $id, bool $publish): ?AssistantToken
     {

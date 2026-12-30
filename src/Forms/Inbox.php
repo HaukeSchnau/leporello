@@ -149,7 +149,8 @@ final readonly class Inbox
         $replyTo = null;
         $text = "Über das Formular „{$entry['label']}“ auf " . $config->origin() . "$path kam eine Nachricht:\n";
         foreach (Answers::of($entry['fields'], $values) as $answer) {
-            if ($answer['type'] === 'email') {
+            // A mailbox name in quotes is an address, though none that a header takes.
+            if ($answer['type'] === 'email' && Message::isAddress((string) $answer['value'])) {
                 $replyTo ??= $answer['value'];
             }
             $text .= "\n{$answer['label']}:\n" . ($answer['value'] ?? '–') . "\n";

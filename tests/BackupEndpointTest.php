@@ -52,6 +52,9 @@ final class BackupEndpointTest extends TestCase
         $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
         @mkdir("$this->site/storage/forms/kontakt", 0777, true);
         file_put_contents("$this->site/storage/forms/kontakt/fs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json", json_encode(['receivedAt' => '2027-03-30T10:00:00Z', 'fields' => ['nachricht' => 'Vertraulich: Gluten']]));
+        // As on a Site that tells the search engines what changed.
+        mkdir("$this->site/storage/indexnow");
+        file_put_contents("$this->site/storage/indexnow/seq", '1');
 
         $answer = $this->ask(self::START);
 
