@@ -23,6 +23,8 @@ use Leporello\SiteFiles;
  * - The Page is deleted: 410, so search engines drop the URL instead of retrying it.
  * - The Page is a draft now: no redirect, so the old URL gives away nothing about it.
  *
+ * A URL that a Page had only as a draft is none of these: nobody ever saw it, so it stays a 404.
+ *
  * Pruning deletes old entries but keeps the old URLs only they knew of, so a redirect outlives the
  * history it came from.
  *
@@ -138,7 +140,7 @@ final readonly class Redirects
     }
 
     /**
-     * Each URL a Page had before, with that Page's ID and language there and the seq whose entry
+     * Each URL a Page had online before, with that Page's ID and language there and the seq whose entry
      * stepping back past found it, or 0 for one that pruning kept. Walking back from the Site as it is,
      * the newest Page to have a URL is the one it leads to.
      *
@@ -161,7 +163,8 @@ final readonly class Redirects
             }
             $state = $before;
             foreach ($state->urls() as $path => $byLang) {
-                foreach ($byLang as $lang => $url) {
+                // Nobody ever saw a draft at its URL.
+                foreach ($state->isDraft((string) $path) ? [] : $byLang as $lang => $url) {
                     $old[$url] ??= [(string) $state->id((string) $path), $lang, $seq];
                 }
             }

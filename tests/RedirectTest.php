@@ -107,6 +107,25 @@ final class RedirectTest extends TestCase
         self::assertSame(404, $this->get('/gab-es-nie/')['status']);
     }
 
+    public function testAUrlThatNobodyEverSawIsNotGoneButUnknown(): void
+    {
+        $page = json_decode(self::NEW_PAGE);
+        self::assertInstanceOf(\stdClass::class, $page);
+        $page->status = 'draft';
+        $this->publish([[self::NEW, '$page', null, null, $page], [self::NEW, '$path', null, null, 'geplant']]);
+        $this->publish(self::move(self::NEW, 'geplant', 'bald'));
+        $this->publish([[self::NEW, '$status', null, 'draft', 'listed']]);
+        self::assertSame(200, $this->get('/bald/')['status']);
+        self::assertSame(404, $this->get('/geplant/')['status']);
+
+        $this->publish([[self::NEW, '$status', null, 'listed', 'draft']]);
+        $this->publish(self::move(self::NEW, 'bald', 'spaeter'));
+        self::assertSame(404, $this->get('/bald/')['status'], 'It is a draft now.');
+        $this->publish([[self::NEW, '$page', null, json_decode($this->read('content/spaeter/page.json')), null], [self::NEW, '$path', null, 'spaeter', null]]);
+
+        self::assertSame([404, 410, 404], array_map(fn (string $path): int => $this->get($path)['status'], ['/geplant/', '/bald/', '/spaeter/']));
+    }
+
     public function testTheEnglishUrlOfARemovedTranslationRedirectsTemporarilyToTheGermanPage(): void
     {
         $this->publish(self::translateTermine());

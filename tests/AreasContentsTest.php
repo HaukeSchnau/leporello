@@ -124,7 +124,8 @@ final class AreasContentsTest extends TestCase
             self::assertSame([422, 'urlClash'], [$refused['status'], self::rows(self::body($refused)['problems'])[0]['code'] ?? null], $refused['body']);
         }
         self::assertSame(422, $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['field' => '$path', 'after' => 'altes-fest']]])['status']);
-        // The same address in English, which an entry gets with its first word of English.
+        // The same address in English, which an entry gets with its first word of English. Its Page was online there.
+        $this->publishes('editor', self::HIDDEN, ['$status' => 'listed']);
         $english = fn (string $title): array => [['field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => $title]]];
         $moved = $this->being('editor', fn (): array => $this->api('PUT', 'pages/' . self::HIDDEN . '/change-set', ['rev' => 0, 'changes' => [...$english('Oven'), ['field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'ofen']]]]));
         self::assertSame(200, $moved['status'], $moved['body']);
