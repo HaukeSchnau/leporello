@@ -114,7 +114,12 @@ final readonly class Restic
             throw new ContentError("$snapshot is no snapshot: name one by its ID, as leporello backup printed it, or restore the latest.");
         }
         // restic takes no ID beside the options that keep to this Site's snapshots.
-        $found = array_values(array_filter($this->snapshots(), static fn (array $one): bool => $snapshot === 'latest' || str_starts_with($one['id'], $snapshot)))[0] ?? null;
+        $all = $this->snapshots();
+        $named = $snapshot === 'latest' ? array_slice($all, 0, 1) : array_values(array_filter($all, static fn (array $one): bool => str_starts_with($one['id'], $snapshot)));
+        if (count($named) > 1) {
+            throw new ContentError("$snapshot is the start of more than one snapshot's ID: name more of it.");
+        }
+        $found = $named[0] ?? null;
         if ($found === null) {
             throw new ContentError($snapshot === 'latest' ? "The backup repository holds no snapshot of $this->host." : "The backup repository holds no snapshot $snapshot of $this->host.");
         }

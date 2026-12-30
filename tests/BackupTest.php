@@ -174,6 +174,8 @@ final class BackupTest extends TestCase
         $then = $this->snapshotFiles($this->site);
         $this->publishTitle();
         self::assertSame(0, $this->backup()[0]);
+        self::assertSame(0, $this->inRepository(['restore'])[0]);
+        self::assertNotSame($then, $this->snapshotFiles($this->repository));
 
         [$exitCode, $stdout, $stderr] = $this->inRepository(['restore', $first]);
 

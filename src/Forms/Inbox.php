@@ -149,12 +149,13 @@ final readonly class Inbox
         $replyTo = null;
         $text = "Über das Formular „{$entry['label']}“ auf " . $config->origin() . "$path kam eine Nachricht:\n";
         foreach (Answers::of($entry['fields'], $values) as $answer) {
-            // A mailbox name in quotes is an address, though none that a header takes.
-            if ($answer['type'] === 'email' && Message::isAddress((string) $answer['value'])) {
+            if ($answer['type'] === 'email') {
                 $replyTo ??= $answer['value'];
             }
             $text .= "\n{$answer['label']}:\n" . ($answer['value'] ?? '–') . "\n";
         }
+        // A mailbox name in quotes is an address, though none that a header takes.
+        $replyTo = $replyTo !== null && Message::isAddress($replyTo) ? $replyTo : null;
         $received = (new \DateTimeImmutable("@$now"))->setTimezone($config->zone)->format('d.m.Y, H:i');
         $text .= "\n–\nEingegangen am $received. " . ($replyTo === null ? '' : 'Eine Antwort auf diese Mail geht an den Absender. ')
             . 'Das Panel bewahrt die Nachricht auf.' . "\n";
