@@ -111,7 +111,7 @@ const LeftFile = Schema.Struct({
   /** When the session ended, in milliseconds. */
   at: Schema.Number,
   fate: Schema.Literals(["missing", "stored", "unsure"]),
-  /** Where it was to go: the library alone, a list on a Page, or another Field. A new version of a file goes on by itself (Kept.ts). */
+  /** Where it was to go: the library alone, a list on a Page, or another Field. A new version of a file goes on by itself (Kept.ts), and counts as one for the library when it can't. */
   into: Schema.Literals(["library", "list", "field"]),
   /** What the list's Page is called. */
   title: Schema.NullOr(Schema.String),
@@ -349,12 +349,20 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     }
   }
 
-  /** What becomes of the files as the session ends. A refused one was told as it was refused, and one that is where it belongs needs no word. */
+  /** The records whose unsaved edits went with a session that was ended, or null while the browser keeps them. */
+  let forgotten: ReadonlySet<string> | null = null
+
+  /**
+   * What becomes of the files as the session ends. A refused one was told as it was refused, and one that is where it
+   * belongs needs no word. A new version goes on by itself, unless the session was ended and the browser keeps nothing.
+   */
   const leftNow = (): ReadonlyArray<LeftFile> =>
-    registry.get(uploadsAtom).flatMap(({ id, key, name, place, list, exchanges, state }) => {
-      if (exchanges !== undefined || state.kind === "done" || (state.kind === "failed" && !state.again)) return []
-      const fate = state.kind === "held" ? "stored" : unsure.has(id) ? "unsure" : "missing"
-      return [{ key, name, at: Date.now(), fate, into: list !== undefined ? "list" : place === LIBRARY ? "library" : "field", title: list?.title ?? null } as const]
+    registry.get(uploadsAtom).flatMap((upload) => {
+      const { id, key, name, place, list, exchanges, state } = upload
+      const isLoose = state.kind === "done" && exchanges === undefined && forgotten?.has(recordOf(upload) ?? "") === true
+      if ((exchanges !== undefined && forgotten === null) || (state.kind === "done" && !isLoose) || (state.kind === "failed" && !state.again)) return []
+      const fate = state.kind === "held" || isLoose ? "stored" : unsure.has(id) ? "unsure" : "missing"
+      return [{ key, name, at: Date.now(), fate, into: list !== undefined ? "list" : place === LIBRARY || exchanges !== undefined ? "library" : "field", title: list?.title ?? null } as const]
     })
 
   /** Says what the last session left undone, once the server said which files it has. */
@@ -519,8 +527,11 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       }
       for (const kept of left) void goOn(kept).then(() => registry.update(elsewhereAtom, (waiting) => waiting.filter(({ key }) => key !== kept.key)))
     },
-    /** The session ended on purpose, so the browser keeps nothing of it. */
-    forget: () => void Kept.forget(options.account),
+    /** The session was ended, so the browser keeps nothing of it: neither new versions on their way nor the edits of the records in `unsaved`. */
+    forget: (unsaved: ReadonlySet<string>) => {
+      forgotten = unsaved
+      void Kept.forget(options.account)
+    },
     /** Breaks off a file, or takes one that is settled off the list. */
     remove: (id: number) => {
       breakOff((other) => other === id)
@@ -543,6 +554,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     /** Shows what the account's last session in this tab left undone, and puts online what any of its visits left stored. */
     start: () => {
       isOver = false
+      forgotten = null
       named.clear()
       registry.set(leftAtom, [])
       void tell()
