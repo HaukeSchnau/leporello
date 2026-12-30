@@ -71,6 +71,17 @@ final class ServeTest extends TestCase
         }
     }
 
+    public function testItServesNoFileThatIsDeleted(): void
+    {
+        $this->serve();
+        $photo = '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg';
+        self::assertSame(200, $this->get($photo)[0]);
+
+        unlink("$this->site/media/md_01JFQB00000000000000000000/media.json");
+
+        self::assertSame(404, $this->get($photo)[0], 'Its bytes stay for the trash.');
+    }
+
     public function testItTakesABodyAsLargeAsTheLargestFilm(): void
     {
         $this->serve();

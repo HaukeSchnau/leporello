@@ -78,7 +78,7 @@ final class Serve
         $webspace = "$folder/" . self::FOLDER;
         $path = parse_url(is_string($_SERVER['REQUEST_URI'] ?? null) ? $_SERVER['REQUEST_URI'] : '/', PHP_URL_PATH);
         $path = is_string($path) ? $path : '/';
-        if (preg_match(self::STATIC, $path) === 1 && is_file($webspace . $path) && !Library::isOld($webspace . $path)) {
+        if (preg_match(self::STATIC, $path) === 1 && is_file($webspace . $path) && !Library::isOld($webspace . $path) && (!str_starts_with($path, '/media/') || is_file(dirname($webspace . $path) . '/media.json'))) {
             self::send($webspace . $path);
 
             return;
