@@ -27,7 +27,7 @@ const NO_FILES: ReadonlyArray<Api.MediaFile> = []
 export function Mediathek({ controller, only }: { readonly controller: Editor.Controller; readonly only: "image" | "pdf" | null }) {
   const registry = useContext(RegistryContext)
   const library = useAtomValue(Library.libraryAtom)
-  useEffect(() => Library.refresh(registry), [registry])
+  useEffect(() => void Library.refresh(registry), [registry])
   const showing = Route.useShowing()
   const place = PLACES[only ?? "image"]
   const all = library.kind === "loaded" ? library.files : NO_FILES

@@ -92,10 +92,13 @@ describe("Lost.sort", () => {
 
   it("takes out what is said about a photo that is somebody else's by now, and tells the words of it", () => {
     const [closed, open] = ["md_01JFQB00000000000000000000", "md_01JFQB0FEN0000000000000000"]
-    const entries = Object.entries({ [`${closed}/alt`]: "Der Hafen", [`${closed}/focus`]: { x: 30, y: 20 }, [`${closed}/$media`]: null, [`${open}/alt`]: "Der Ofen" }).map(([path, value]) => ({ path, value }))
+    const entries = Object.entries({ [`${closed}/alt`]: "Der Hafen", [`${closed}/focus`]: { x: 30, y: 20 }, [`${closed}/en:alt`]: { value: "The harbour", source: "x" }, [`${closed}/$media`]: null, [`${open}/alt`]: "Der Ofen" }).map(([path, value]) => ({ path, value }))
     expect(Lost.sort({ ...known, closed: [closed] }, live, live, entries)).toEqual({
       kept: [{ path: `${closed}/$media`, value: null }, { path: `${open}/alt`, value: "Der Ofen" }],
-      lost: [{ path: `${closed}/alt`, name: "Beschreibung des Bildes", value: "Der Hafen" }],
+      lost: [
+        { path: `${closed}/alt`, name: "Beschreibung des Bildes", value: "Der Hafen" },
+        { path: `${closed}/en:alt`, name: "Beschreibung des Bildes (en)", value: "The harbour" },
+      ],
     })
   })
 })

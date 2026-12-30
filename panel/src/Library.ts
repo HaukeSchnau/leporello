@@ -31,14 +31,15 @@ export const load = (registry: AtomRegistry.AtomRegistry) => {
   })
 }
 
-/** Reads the library again, keeping what it shows until the new list arrives. */
-export const refresh = (registry: AtomRegistry.AtomRegistry) => {
+/** Reads the library again, keeping what it shows until the new list arrives, which is when the answer comes. */
+export const refresh = (registry: AtomRegistry.AtomRegistry): Promise<void> => {
   const isNewest = ask()
   reading = Effect.runPromise(Effect.result(Api.media)).then((result) => {
     if (!isNewest()) return
     reading = undefined
     if (Result.isSuccess(result)) registry.set(libraryAtom, { kind: "loaded", ...result.success })
   })
+  return reading
 }
 
 /**
@@ -51,6 +52,9 @@ export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile, 
   if (isNew) registry.set(libraryAtom, { ...library, files: [{ uses: [], ...file }, ...library.files] })
   if (reading !== undefined || (isNew && known)) refresh(registry)
 }
+
+/** The files whose texts are not the person's to change, as far as the library was read. */
+export const closed = (library: Library): ReadonlySet<string> => new Set(library.kind === "loaded" ? library.files.filter((file) => file.readOnly === true).map((file) => file.id) : [])
 
 /** A file's live alt text, or null when it has none or the library is not read yet. */
 export const alt = (library: Library, file: string): string | null => (library.kind === "loaded" ? (library.files.find((candidate) => candidate.id === file)?.alt ?? null) : null)

@@ -120,8 +120,11 @@ const stackAt = (known: Known, path: string): Dump.SectionsField | undefined => 
 const stays = (known: Known, live: Values, values: Values, { path, value }: Entry, lost: Array<Lost>): Entry | undefined => {
   const [file = "", ofFile = ""] = path.startsWith("md_") ? path.split("/") : []
   if (known.closed.includes(file) && !ofFile.startsWith("$")) {
+    const colon = ofFile.indexOf(":")
+    const text = colon === -1 ? value : Draft.translatedValue(value)
     // A point is nothing to copy.
-    if (Predicate.isString(value) && isTyped(value, live[path])) lost.push({ path, name: AltText.label(ofFile), value })
+    if (Predicate.isString(text) && isTyped(text, colon === -1 ? live[path] : Draft.translatedValue(live[path])))
+      lost.push({ path, name: `${AltText.label(ofFile.slice(colon + 1))}${colon === -1 ? "" : ` (${ofFile.slice(0, colon)})`}`, value: text })
     return undefined
   }
   // A photo's point is no Field of the Schema's, and no update takes it away.

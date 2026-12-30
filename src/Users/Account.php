@@ -10,12 +10,14 @@ final readonly class Account
     /**
      * @param 'admin'|'editor'|'areas' $role
      * @param ?string $name what the person calls themselves, null while they never said
+     * @param string $passwordMark which password the account had as this was read, without a way back to it
      */
     public function __construct(
         public string $id,
         public string $email,
         public string $role,
         public ?string $name = null,
+        public string $passwordMark = '',
     ) {}
 
     /** What colleagues see of the person: their name, or else their address, which tells them who "admin" is. */

@@ -265,6 +265,16 @@ for (const how of ["writes on, on the photo too", "publishes what the panel show
     if (!isAlone) await caption.fill("Er kam am Montag")
     await describes.fill("Ritas neue Beschreibung")
     await expect(status).toContainText(isAlone ? "Gespeichert: 1 Änderung" : "Gespeichert: 2 Änderungen")
+    if (isAlone) {
+      // Its English one she wrote at the photo itself.
+      const entry = rita.url()
+      await go(rita, "Fotos")
+      await rita.getByRole("link", { name: /Ofen/ }).first().click()
+      await formular.getByRole("group", { name: "Englisch" }).getByLabel("Beschreibung (Englisch)").fill("The new oven")
+      await expect(status).toContainText("Gespeichert: 2 Änderungen")
+      await rita.goto(entry)
+      await expect(status).toContainText("Gespeichert: 2 Änderungen")
+    }
 
     const { media } = (await (await page.request.get(`${site.url}/panel/api/media`)).json()) as { readonly media: ReadonlyArray<{ readonly id: string; readonly title: string }> }
     const photo = media.find((file) => file.title === "Ofen")?.id ?? ""
@@ -277,6 +287,10 @@ for (const how of ["writes on, on the photo too", "publishes what the panel show
 
     const words = rita.getByRole("region", { name: "Was du zu einem Foto geschrieben hast, geht nicht mit online" })
     await expect(words).toContainText(how === "writes on, on the photo too" ? "Und noch eine Beschreibung" : "Ritas neue Beschreibung")
+    if (isAlone) {
+      await expect(words).toContainText("The new oven")
+      await rita.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 1:/ }).click()
+    }
     await expect(formular).toContainText("Das Foto steht auch auf anderen Seiten. Die Beschreibung ändern kann anna@backstube-moewe.test.")
     await expect(describes).toHaveCount(0)
     await expect(status).toContainText(isAlone ? /^Online/ : "Gespeichert: 1 Änderung")
@@ -294,6 +308,90 @@ for (const how of ["writes on, on the photo too", "publishes what the panel show
     await expect(words).toHaveCount(0)
     expect(await (await page.request.get(`${site.url}/aktuelles/wir-haben-einen-neuen-ofen/`)).text()).toContain("Er kam am Dienstag")
     expect(await site.read(`media/${photo}/media.json`)).toContain("Der neue Ofen in der Backstube")
+
+    // Once the other Page lets the photo go, it is hers to describe again.
+    const entry = rita.url()
+    await go(rita, "Start")
+    await site.publishAsColleague(home.id, { [`inhalt/${hero?.id}/bild`]: [photo, hero?.fields.bild] })
+    await rita.goto(entry)
+    await rita.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 1:/ }).click()
+    await expect(describes).toHaveValue("Der neue Ofen in der Backstube")
     await rita.context().close()
+  })
+}
+
+// What the server never had is in the tab alone: what she typed where the browser keeps nothing, and a photo she picked while the network was gone.
+for (const how of ["in a browser that keeps nothing", "on a photo she has only just chosen"] as const) {
+  test(`nothing is lost of what someone writes ${how} once the photo is on a Page of somebody else's`, async ({ browser, page, site }) => {
+    await logIn(page, site)
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE" })
+    const rita = await context.newPage()
+    await letIn(page, rita)
+    const isNew = how === "on a photo she has only just chosen"
+    if (!isNew) {
+      await context.addInitScript(() => {
+        Object.defineProperty(window, "localStorage", {
+          get: () => {
+            throw new DOMException("The operation is insecure.", "SecurityError")
+          },
+        })
+      })
+      await rita.reload()
+    }
+    await rita.getByRole("list", { name: "Was steht an?" }).getByRole("link", { name: "Neuigkeit schreiben" }).click()
+    await rita.getByRole("textbox", { name: "Titel" }).fill("Wir haben einen neuen Ofen")
+    await rita.getByRole("button", { name: "Weiter" }).click()
+    const formular = rita.getByRole("region", { name: "Formular" })
+    await rita.getByRole("button", { name: "Abschnitt hinzufügen" }).first().click()
+    await rita.getByRole("menuitem", { name: /^Bild\b/ }).click()
+    await formular.getByLabel("Foto hochladen").setInputFiles(await site.photo("Ofen.jpg", 1600, 1200))
+    const describes = formular.getByRole("textbox", { name: /^Beschreibung/ })
+    const caption = formular.getByRole("textbox", { name: "Bildunterschrift" })
+    await describes.fill("Der neue Ofen in der Backstube")
+    const status = rita.getByRole("status").filter({ has: rita.locator(".dot") })
+    await expect(status).toContainText("Gespeichert")
+    const publish = async () => {
+      await rita.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(status).toContainText("Veröffentlicht. Die Seite ist online.")
+    }
+    await publish()
+    if (isNew) {
+      await formular.getByLabel(/Foto hochladen$/).setInputFiles(await site.photo("Hafen.jpg", 1200, 800))
+      await expect(describes).toHaveValue("")
+      await describes.fill("Der Hafen")
+      await expect(status).toContainText("Gespeichert: 2 Änderungen")
+      await publish()
+    }
+
+    const { media } = (await (await page.request.get(`${site.url}/panel/api/media`)).json()) as { readonly media: ReadonlyArray<{ readonly id: string; readonly title: string }> }
+    const photo = media.find((file) => file.title === "Ofen")?.id ?? ""
+    const home = JSON.parse(await site.read("content/home/page.json")) as { readonly id: string; readonly fields: { readonly inhalt: ReadonlyArray<{ readonly id: string; readonly type: string; readonly fields: { readonly bild: string } }> } }
+    const hero = home.fields.inhalt.find(({ type }) => type === "hero")
+
+    // Her saves wait until the colleague's Page is online.
+    const gate = Promise.withResolvers<void>()
+    await rita.route("**/panel/api/pages/*/change-set", async (route) => {
+      await gate.promise
+      await route.fallback()
+    })
+    await caption.fill("Er kam am Dienstag")
+    if (isNew) {
+      await formular.getByRole("button", { name: "Aus den Fotos wählen" }).click()
+      await formular.getByRole("radio", { name: "Ofen" }).click()
+    }
+    await describes.fill("Ritas neue Beschreibung")
+    await site.publishAsColleague(home.id, { [`inhalt/${hero?.id}/bild`]: [hero?.fields.bild, photo] })
+    gate.resolve()
+
+    const words = rita.getByRole("region", { name: "Was du zu einem Foto geschrieben hast, geht nicht mit online" })
+    await expect(words).toContainText("Ritas neue Beschreibung")
+    await expect(caption).toHaveValue("Er kam am Dienstag")
+    await expect(status).toContainText(isNew ? "Gespeichert: 2 Änderungen" : "Gespeichert: 1 Änderung")
+    await words.getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+    await expect(words).toHaveCount(0)
+    await publish()
+    expect(await (await page.request.get(`${site.url}/aktuelles/wir-haben-einen-neuen-ofen/`)).text()).toContain("Er kam am Dienstag")
+    expect(await site.read(`media/${photo}/media.json`)).toContain("Der neue Ofen in der Backstube")
+    await context.close()
   })
 }

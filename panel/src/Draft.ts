@@ -96,7 +96,7 @@ export interface Request {
 export const key = (field: string, lang?: string): string => (lang === undefined ? field : `${lang}:${field}`)
 
 /** The key of a change on another record: a media file's, which no Field name starts like. */
-export const otherKey = (page: string, field: string): string => `${page}/${field}`
+export const otherKey = (page: string, field: string, lang?: string): string => `${page}/${key(field, lang)}`
 
 const isOther = (key: string) => key.startsWith("md_")
 
@@ -110,14 +110,14 @@ export const shows = (value: unknown, file: string): boolean =>
 const target = (key: string): { readonly page?: string; readonly field: string; readonly lang?: string } => {
   if (isOther(key)) {
     const slash = key.indexOf("/")
-    return { page: key.slice(0, slash), field: key.slice(slash + 1) }
+    return { page: key.slice(0, slash), ...target(key.slice(slash + 1)) }
   }
   const colon = key.indexOf(":")
   return colon === -1 ? { field: key } : { field: key.slice(colon + 1), lang: key.slice(0, colon) }
 }
 
 export const keyOf = (change: { readonly page?: string | undefined; readonly field: string; readonly lang?: string | undefined }) =>
-  change.page === undefined ? key(change.field, change.lang) : otherKey(change.page, change.field)
+  change.page === undefined ? key(change.field, change.lang) : otherKey(change.page, change.field, change.lang)
 
 /** The sections Field a source-language change reaches into, if any. */
 const stackOf = (draft: Draft, change: { readonly field: string; readonly lang?: string | undefined }) =>

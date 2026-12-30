@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\ChangeWords;
 use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Takeover;
@@ -84,7 +85,8 @@ final readonly class DraftsApi
     {
         return array_map(
             fn (ChangeSet $set): array => ['at' => $set->rejectedAt(), 'rev' => $set->rev] + array_intersect_key($this->entry($account, $set), array_flip(['id', 'record', 'title', 'what', 'created'])),
-            $this->theirs($this->sets->dropped(PanelApi::author($account))),
+            // What such a draft says about a file that is closed to them by now takes nothing away from it.
+            array_values(array_filter($this->sets->dropped(PanelApi::author($account)), fn (ChangeSet $set): bool => $this->theirs([$set->withChanges(array_values(array_filter($set->changes, static fn (FieldChange $change): bool => $change->page === $set->record())))]) !== [])),
         );
     }
 

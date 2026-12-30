@@ -695,7 +695,15 @@ final readonly class EditingChangeSets
             if ($drafts === null) {
                 return ['result' => 'draftExists'];
             }
-            $this->puts($drafts);
+            // What the person wrote on a file that is closed to them by now comes back too, for the panel to show them once
+            // more. It goes no further, so it needs no right to.
+            $access = $this->publish->accessOf($author);
+            foreach ($drafts as $draft) {
+                if (!Ids::isMedia((string) $draft->record()) || $draft->record() === $set->record() || $access?->covers($draft->changes) !== false) {
+                    $this->publish->demand($draft->changes);
+                }
+            }
+            $this->pending->together($drafts);
 
             return ['result' => 'restored'];
         });

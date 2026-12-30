@@ -52,6 +52,7 @@ final readonly class Grants
             'redirectUri' => $redirectUri,
             'challenge' => $challenge,
             'account' => $account->id,
+            'password' => $account->passwordMark,
             'expiresAt' => time() + self::CODE_SECONDS,
         ]));
 
@@ -89,6 +90,10 @@ final readonly class Grants
         $name = $record['tokenName'] ?? null;
         if ($account === null || !is_string($name)) {
             return 'The account is gone.';
+        }
+        // A consent with the old password may have been on its way as a new one ended them all.
+        if (($record['password'] ?? null) !== $account->passwordMark) {
+            return 'The password changed since the person consented.';
         }
         [$secret, $token] = AssistantTokens::of($this->site)->create($account, $name, false, time() + self::ACCESS_SECONDS);
 

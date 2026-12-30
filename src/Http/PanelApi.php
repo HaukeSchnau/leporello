@@ -2707,7 +2707,7 @@ final readonly class PanelApi
     {
         $id = $request->cookie(self::COOKIE);
         $session = Sessions::of($this->site)->find($id);
-        $account = $session === null ? null : Accounts::of($this->site)->find($session->accountId);
+        $account = $session === null ? null : Accounts::of($this->site)->behind($session);
 
         return $session === null || $account === null ? null : [$account, $session, $id];
     }

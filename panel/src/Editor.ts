@@ -810,7 +810,7 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
   Object.fromEntries(
     problems.flatMap((problem) => {
       const key =
-        problem.page !== undefined ? Draft.otherKey(problem.page, problem.field) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
+        problem.page !== undefined ? Draft.otherKey(problem.page, problem.field, problem.lang) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
       if (FieldPath.translation(key) !== undefined) {
         const holds = (one: { readonly lang?: string | undefined; readonly field: string }) => one.lang === problem.lang && (one.field === problem.field || problem.field.startsWith(`${one.field}/`))
         const sent = request.changes.find(holds)
@@ -939,9 +939,44 @@ export const make = (options: {
     ownKeys.set(page, key)
     return key
   }
+  // What the browser refuses to keep, this tab does for as long as it lives, so that reading a record again loses nothing.
+  const inTab = new Map<string, string>()
+  const store = (key: string, text: string): boolean => {
+    try {
+      localStorage.setItem(key, text)
+      inTab.delete(key)
+      return true
+    } catch {
+      inTab.set(key, text)
+      return false
+    }
+  }
+  const kept = (key: string): string => {
+    try {
+      return inTab.get(key) ?? localStorage.getItem(key) ?? "null"
+    } catch {
+      return "null"
+    }
+  }
+  const drop = (key: string) => {
+    inTab.delete(key)
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Nothing was stored.
+    }
+  }
+  const keptKeys = (): ReadonlyArray<string> => {
+    try {
+      return [...new Set([...inTab.keys(), ...Object.keys(localStorage)])].filter((key) => key.startsWith(backups))
+    } catch {
+      return [...inTab.keys()]
+    }
+  }
+
   const readCopy = (key: string): ReadonlyArray<Copy> => {
     try {
-      const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+      const value: unknown = JSON.parse(kept(key))
       const unsaved = isUnsaved(value) ? value : isValues(value) ? { before: {}, values: value } : undefined
       return unsaved === undefined ? [] : [{ saved: {}, changeSet: null, rev: 0, offered: false, labels: {}, ...unsaved, key }]
     } catch {
@@ -950,68 +985,38 @@ export const make = (options: {
   }
   const readGone = (key: string): ReadonlyArray<Gone> => {
     try {
-      const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+      const value: unknown = JSON.parse(kept(key))
       return isGone(value) ? value.gone : []
     } catch {
       return []
     }
   }
   /** Where the browser keeps something of a record, from every tab, oldest first. */
-  const keysOf = (page: string): ReadonlyArray<string> => {
-    try {
-      return Object.keys(localStorage)
-        .filter((key) => key === backups + page || key.startsWith(`${backups}${page}.`))
-        .toSorted()
-    } catch {
-      return []
-    }
-  }
+  const keysOf = (page: string): ReadonlyArray<string> => keptKeys().filter((key) => key === backups + page || key.startsWith(`${backups}${page}.`)).toSorted()
   const writeBackup = (open: Editing) => {
     if (forgotten) return
-    try {
-      const unsaved = Draft.unsaved(open.draft)
-      if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(ownKey(open.page))
-      else {
-        const labels = Object.fromEntries(
-          Draft.unsavedPaths(open.draft).flatMap((path) => {
-            const field = fieldOf(open, path)
-            return field === undefined ? [] : [[path, field.label]]
-          }),
-        )
-        localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, changeSet: open.draft.changeSet, rev: open.draft.rev, labels }))
-      }
-    } catch {
-      // Without storage, an expired session still loses what it could not save.
-    }
+    const unsaved = Draft.unsaved(open.draft)
+    if (Object.keys(unsaved.values).length === 0) return drop(ownKey(open.page))
+    const labels = Object.fromEntries(
+      Draft.unsavedPaths(open.draft).flatMap((path) => {
+        const field = fieldOf(open, path)
+        return field === undefined ? [] : [[path, field.label]]
+      }),
+    )
+    // Without storage, an expired session still loses what it could not save.
+    store(ownKey(open.page), JSON.stringify({ ...unsaved, changeSet: open.draft.changeSet, rev: open.draft.rev, labels }))
   }
   /** Stores a copy in place of what is under its key, or leaves that where the browser refuses. */
-  const writeCopy = ({ key, ...copy }: Copy): boolean => {
-    try {
-      localStorage.setItem(key, JSON.stringify(copy))
-      return true
-    } catch {
-      return false
-    }
-  }
+  const writeCopy = ({ key, ...copy }: Copy): boolean => store(key, JSON.stringify(copy))
   const dropCopy = (key: string) => {
-    if (unsorted.has(key)) return
-    try {
-      localStorage.removeItem(key)
-    } catch {
-      // Nothing was stored.
-    }
+    if (!unsorted.has(key)) drop(key)
   }
 
   /** Keeps what was typed in Fields that are gone until the person drops it, once for each place it was found in. */
   const keepGone = (key: string, lost: ReadonlyArray<Gone>): boolean => {
-    try {
-      const known = readGone(key)
-      const more = lost.filter((entry) => !known.some((other) => other.path === entry.path && Draft.equal(other.value, entry.value)))
-      if (more.length > 0) localStorage.setItem(key, JSON.stringify({ gone: [...known, ...more] }))
-      return true
-    } catch {
-      return false
-    }
+    const known = readGone(key)
+    const more = lost.filter((entry) => !known.some((other) => other.path === entry.path && Draft.equal(other.value, entry.value)))
+    return more.length === 0 ? !inTab.has(key) : store(key, JSON.stringify({ gone: [...known, ...more] }))
   }
 
   /** Takes out of a copy what the Schema has no place for any more. The rest stays under its key. */
@@ -1067,11 +1072,7 @@ export const make = (options: {
   /** Drops the account's unsaved edits from the browser, of every record, and keeps none from here on. */
   const forget = () => {
     forgotten = true
-    try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith(backups)) localStorage.removeItem(key)
-    } catch {
-      // Nothing was stored.
-    }
+    keptKeys().forEach(drop)
     uploads.forget(new Set([...seen.values()].flatMap(({ draft }) => [...Draft.unsavedFiles(draft)])))
   }
 
@@ -1092,12 +1093,7 @@ export const make = (options: {
   /** Before logging out: saves what the server still takes, for a few seconds at most. The answer is every record whose edits it lacks, from any tab. */
   const saveBeforeLeaving = async (): Promise<ReadonlyArray<Unsaved>> => {
     await Promise.race([Promise.all([flush(), uploads.publishWaiting()]), new Promise((resolve) => setTimeout(resolve, 5000))])
-    const unsaved = new Map<string, string | null>()
-    try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith(backups)) unsaved.set(key.slice(backups.length).split(".")[0] ?? "", null)
-    } catch {
-      // What this tab has open is known without storage.
-    }
+    const unsaved = new Map<string, string | null>(keptKeys().map((key) => [key.slice(backups.length).split(".")[0] ?? "", null]))
     for (const [page, open] of seen) if (unsaved.has(page) || Object.keys(Draft.unsaved(open.draft).values).length > 0) unsaved.set(page, titleOf(open))
     return [...unsaved].map(([page, title]) => ({ page, title }))
   }
@@ -1170,7 +1166,8 @@ export const make = (options: {
     }
     registry.set(reopeningAtom, false)
     const library = registry.get(Library.libraryAtom)
-    if (library.kind === "loaded" && library.files.some((file) => file.readOnly !== true && loaded.closed.includes(file.id))) Library.refresh(registry)
+    const onIt = Draft.filesIn(JSON.stringify(draft.values))
+    if (library.kind === "loaded" && library.files.some((file) => onIt.has(file.id) && (file.readOnly === true) !== loaded.closed.includes(file.id))) void Library.refresh(registry)
     // The preview is asked for beside the record. One of a record that stayed on the screen, or that a save was still
     // on its way for, may show other values than it holds now, so it renders again.
     if (rendersAgain) registry.update(savesAtom, (saves) => saves + 1)
@@ -1234,7 +1231,7 @@ export const make = (options: {
     )
   }
 
-  const open = async (page: string, said: string | null = null) => {
+  const open = async (page: string, said: string | null = null, closed: ReadonlySet<string> = new Set()) => {
     if (current()?.page !== page) leave()
     clearTimeout(timer)
     const notice = said ?? arriving
@@ -1300,7 +1297,8 @@ export const make = (options: {
         colours: options.dump.colours ?? {},
         content: content.fields,
         created,
-        closed: result.success.closed ?? [],
+        // The server knows the photos it saw on the Page, not one that is only in this tab's draft yet.
+        closed: [...new Set([...(result.success.closed ?? []), ...closed])],
         live: created ? null : content.status,
         cameFrom: result.success.cameFrom ?? null,
         languages,
@@ -1441,7 +1439,8 @@ export const make = (options: {
     if (result.failure._tag === "Api.Refused" && result.failure.status === 403 && !Draft.sameChanges(request.changes, refusedAll) && Draft.unsavedOnFiles(before.draft).length > 0) {
       // Somebody else's Page may have a photo by now that the person writes on. Read again, the record says so, and the rest is saved.
       refusedAll = request.changes
-      await open(before.page)
+      await Library.refresh(registry)
+      if (current()?.page === before.page) await open(before.page, null, Library.closed(registry.get(Library.libraryAtom)))
       return null
     }
     switch (result.failure._tag) {

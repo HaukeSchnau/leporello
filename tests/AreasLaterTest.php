@@ -258,6 +258,23 @@ final class AreasLaterTest extends TestCase
         self::assertSame([403, 'enrol'], [$accounts['status'], self::decode($accounts['body'])['code'] ?? null]);
     }
 
+    public function testALoginUnderWayWithTheOldPasswordOpensNothingOnceThereIsANewOne(): void
+    {
+        $this->restartServer(['PHP_CLI_SERVER_WORKERS' => '4', 'LEPORELLO_TEST_PAUSE_AT' => 'session:3', 'LEPORELLO_TEST_TRACE' => '1']);
+        $login = $this->starts(null, 'POST', 'login', ['email' => self::RITA, 'password' => self::THEIR_PASSWORD]);
+        for ($until = microtime(true) + 30; !str_contains($this->serverLog(), ' session '); usleep(5_000)) {
+            self::assertLessThan($until, microtime(true), 'The login never came to its session.');
+        }
+
+        $changed = $this->being('areas', fn (): array => $this->api('POST', 'password/change', ['current' => self::THEIR_PASSWORD, 'password' => 'Dinkelbrot am Morgen']));
+        self::assertSame(200, $changed['status'], $changed['body']);
+        $answer = (string) stream_get_contents($login);
+
+        self::assertSame(1, preg_match('/^Set-Cookie: (leporello_session=[^;]+)/mi', $answer, $cookie), $answer);
+        self::assertSame(401, $this->request('GET', '/panel/api/pages', ['Cookie' => $cookie[1] ?? ''])['status']);
+        self::assertSame(200, $this->request('GET', '/panel/api/pages', ['Cookie' => explode(';', $changed['headers']['set-cookie'])[0]])['status'], 'The session with the new one goes on.');
+    }
+
     public function testSomeoneWhoWasAnAdminForAMomentGoesOnWriting(): void
     {
         $this->become($this->ids['areas'], 'admin');
