@@ -13,6 +13,7 @@ const known: Lost.Known = {
   embeds: {},
   kit: { text: { label: "Text", variants: {}, tones: [], fields: [text("text")] } },
   languages: ["en"],
+  closed: [],
 }
 const section = (id: string, type: string, fields: Readonly<Record<string, unknown>>) => ({ id, type, variant: null, tone: null, fields })
 const live = { title: "Kurs", raum: "Backstube", zeiten: [{ id: TAGE, fields: { tage: "Mo", zeit: "7 Uhr" } }], inhalt: [section(HERO, "hero", { titel: "Brot" }), section(TEXT, "text", { text: "Hallo", rand: "breit" })] }
@@ -87,5 +88,14 @@ describe("Lost.sort", () => {
     const file = "md_01JFQB00000000000000000000"
     expect(sort({ titelbild: file, [`${file}/alt`]: "Der Hafen" })).toEqual({ kept: { [`${file}/alt`]: "Der Hafen" }, lost: [["titelbild", "titelbild", file]] })
     expect(sort({ raum: "Speicher", foto: file, [`${file}/alt`]: "Der Hafen" }).kept).toEqual({ foto: file, [`${file}/alt`]: "Der Hafen" })
+  })
+
+  it("takes out what is said about a photo that is somebody else's by now, and tells the words of it", () => {
+    const [closed, open] = ["md_01JFQB00000000000000000000", "md_01JFQB0FEN0000000000000000"]
+    const entries = Object.entries({ [`${closed}/alt`]: "Der Hafen", [`${closed}/focus`]: { x: 30, y: 20 }, [`${closed}/$media`]: null, [`${open}/alt`]: "Der Ofen" }).map(([path, value]) => ({ path, value }))
+    expect(Lost.sort({ ...known, closed: [closed] }, live, live, entries)).toEqual({
+      kept: [{ path: `${closed}/$media`, value: null }, { path: `${open}/alt`, value: "Der Ofen" }],
+      lost: [{ path: `${closed}/alt`, name: "Beschreibung des Bildes", value: "Der Hafen" }],
+    })
   })
 })

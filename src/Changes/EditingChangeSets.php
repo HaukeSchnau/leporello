@@ -111,11 +111,19 @@ final readonly class EditingChangeSets
         return self::whole($this->parts($author, $record));
     }
 
+    /** $author's draft of the Page $page as whoever has a link to it sees it: without what they wrote on a file that they may not change any more. */
+    public function linked(string $author, string $page): ?ChangeSet
+    {
+        $parts = $this->parts($author, $page);
+        $access = $this->publish->accessOf($author);
+
+        return self::whole(array_values(array_filter($parts, static fn (ChangeSet $part): bool => $part->record() === $page || $access?->covers($part->changes) !== false)));
+    }
+
     /**
      * The drafts of $author's that make up their draft of $record: that of the record, and for a Page those of the
      * files it shows as that draft has it (goesWithAPage()). A file that a colleague took off the Page is not among
-     * them any more, and neither is one whose new version waits, or one that $author may not change by now, since
-     * somebody else's Page has it too.
+     * them any more, and neither is one whose new version waits.
      *
      * @return list<ChangeSet> that of the record first, then by the files' IDs
      */
@@ -123,10 +131,15 @@ final readonly class EditingChangeSets
     {
         $sets = $this->pending();
         $own = self::among($sets, $author, $record);
-        $ofFiles = array_filter(array_map(static fn (string $file): ?ChangeSet => self::among($sets, $author, $file), $this->shownBy($record, $own->changes ?? [])));
-        $access = $ofFiles === [] ? null : $this->publish->accessOf($author);
+        $parts = $own === null ? [] : [$own];
+        foreach ($this->shownBy($record, $own->changes ?? []) as $file) {
+            $ofFile = self::among($sets, $author, $file);
+            if ($ofFile !== null && $this->goesWithAPage($ofFile)) {
+                $parts[] = $ofFile;
+            }
+        }
 
-        return [...($own === null ? [] : [$own]), ...array_values(array_filter($ofFiles, fn (ChangeSet $ofFile): bool => $this->goesWithAPage($ofFile) && $access?->covers($ofFile->changes) !== false))];
+        return $parts;
     }
 
     /**

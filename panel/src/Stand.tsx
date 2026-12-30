@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useState } from "react"
+import { AltText } from "./AltText.ts"
 import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Drafts } from "./Drafts.ts"
@@ -234,11 +235,9 @@ export function TakeOffline(props: { readonly controller: Editor.Controller; rea
 
 const KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $status: Visibility.QUESTION, $file: "Fassung", $media: "Datei" }
 
-const FILE_FIELDS: Readonly<Record<string, string>> = { alt: "Beschreibung des Bildes", focus: "Ausschnitt des Fotos" }
-
 /** A Field's label in the Formular, with its language when it is a Translation. */
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string, at = labelAt) =>
-  page !== undefined ? (FILE_FIELDS[field] ?? "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
+  page !== undefined ? AltText.label(field) : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 
 /** What a conflict calls the place it is at. */
 export const conflictAt = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) => labelOf(editing, field, lang, page, spokenAt)

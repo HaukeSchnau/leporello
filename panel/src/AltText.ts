@@ -21,6 +21,11 @@ export const isKey = (key: string): boolean => key.startsWith("md_") && key.ends
 /** What the cursor goes to for the description of the photo in the image Field at `path`: the box for it stands with the photo. */
 export const at = (path: string): string => `${path}/$alt`
 
+const LABELS: Readonly<{ [field: string]: string }> = { alt: "Beschreibung des Bildes", focus: "Ausschnitt des Fotos" }
+
+/** What a Field of a file is called beside those of a Page. */
+export const label = (field: string): string => LABELS[field] ?? "Datei"
+
 /** The file whose alt text a draft key names. */
 export const file = (key: string): string => key.slice(0, -FIELD.length)
 

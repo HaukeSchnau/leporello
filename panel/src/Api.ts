@@ -244,6 +244,8 @@ const Page = Schema.Struct({
   created: Schema.optionalKey(Schema.Boolean),
   /** What the Status of a Page that is offline was before. */
   cameFrom: Schema.optionalKey(Schema.String),
+  /** The files on it whose texts are not the person's, since somebody else's Page has them too. */
+  closed: Schema.optionalKey(Schema.Array(Schema.String)),
   ...Beside,
 })
 export interface Page extends Schema.Schema.Type<typeof Page> {}

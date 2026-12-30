@@ -1141,6 +1141,7 @@ final readonly class PanelApi
             ...$this->translations($sets, $account, $id),
             'revert' => $revert === null ? null : $this->revertView($sets, $id, $revert),
             ...$this->beside($account, $id),
+            ...$this->closed($sets, $account, $id),
         ];
         $path = $pages->pathOf($id);
         if ($path !== null) {
@@ -1155,6 +1156,25 @@ final readonly class PanelApi
         }
 
         return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson())] + $editing + ['created' => true]);
+    }
+
+    /**
+     * The files the editor's draft of the Page shows whose texts are not theirs, since somebody else's Page has them
+     * too. What the draft says about one goes no further, and the panel shows it to them once more.
+     *
+     * @return array{closed?: list<string>}
+     */
+    private function closed(EditingChangeSets $sets, Account $account, string $page): array
+    {
+        $access = $this->site->access;
+        if ($access === null || $access->isWhole()) {
+            return [];
+        }
+        $shown = $sets->preview(self::author($account), $page);
+        $files = $shown === null ? [] : array_map(strval(...), array_keys(Uses::inPage($shown)));
+        $closed = array_values(array_filter($files, static fn (string $file): bool => $access->mayChange($file) === false));
+
+        return $closed === [] ? [] : ['closed' => $closed];
     }
 
     /**
@@ -1319,7 +1339,7 @@ final readonly class PanelApi
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []) + ($access?->mayChange($id) !== false ? [] : ['readOnly' => true]);
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + ($access?->mayChange($id) === false ? ['readOnly' => true] : $this->draft($sets, $drafts[$id] ?? null)) + (isset($described[$id]) ? ['described' => true] : []);
             }
         }
 

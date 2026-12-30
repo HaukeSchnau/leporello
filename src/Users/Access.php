@@ -286,11 +286,12 @@ final class Access
         if ($set === null) {
             return $deleted === null ? null : false;
         }
-        $pages = array_filter(array_column($set->changes, 'page'), static fn (string $record): bool => !Ids::isMedia($record));
+        // Those of the Pages it was on, since somebody may delete several files with one press.
+        $pages = array_filter($set->changes, static fn (FieldChange $change): bool => !Ids::isMedia($change->page) && in_array($file, Mentions::in($change->before), true));
 
         return $pages === []
             ? (People::of($this->site)->who($set->author)['id'] ?? null) === $this->account->id
-            : array_filter($pages, fn (string $page): bool => !$this->isTheirs($page, $set->changes)) === [];
+            : array_filter($pages, fn (FieldChange $change): bool => !$this->isTheirs($change->page, $set->changes)) === [];
     }
 
     /** The Change set in which $file waits for the rest of its upload. */

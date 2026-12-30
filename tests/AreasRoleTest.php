@@ -70,11 +70,17 @@ final class AreasRoleTest extends TestCase
         self::assertSame(200, $saved['status'], $saved['body']);
         $this->publishes('editor', self::KURS, ['bild' => $photo]);
 
-        $draft = self::body($this->api('GET', 'pages/' . self::OFEN))['changeSet'] ?? null;
-
+        // Her draft still says it, so that the panel can show it to her, and what is no longer hers to say.
+        $read = self::body($this->api('GET', 'pages/' . self::OFEN));
+        $draft = $read['changeSet'] ?? null;
         self::assertIsArray($draft);
-        self::assertSame([['title'], []], [array_column(self::rows($draft['changes']), 'field'), $draft['with']]);
-        $this->publishDraftOn(self::OFEN);
+        self::assertSame([['title', 'caption'], [$photo]], [array_column(self::rows($draft['changes']), 'field'), $read['closed'] ?? null]);
+        self::assertNotTheirs($this->api('POST', 'pages/' . self::OFEN . '/change-set/publish', ['changeSet' => $draft['id'], 'rev' => $draft['rev'], 'with' => $draft['with']]));
+
+        // As the panel saves once it has shown her the words.
+        $saved = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['changeSet' => $draft['id'], 'rev' => $draft['rev'], 'with' => $draft['with'], 'changes' => [['field' => 'title', 'after' => 'Der neue Ofen'], ['page' => $photo, 'field' => 'caption', 'before' => null, 'after' => null]]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $this->publishDraftOn(self::OFEN, 2);
         self::assertSame(['Der neue Ofen', null], [self::text(self::decode($this->read('content/ofen/page.json')), 'fields', 'title'), $this->says($photo, 'caption')]);
     }
 

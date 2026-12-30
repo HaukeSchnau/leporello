@@ -51,6 +51,7 @@ final class FileRightsTest extends TestCase
         'arriving, and in the colleague\'s draft of an entry' => ['arrivingForAnEntry', self::NOTHING, 'arriving'],
         'deleted by her' => ['deletedByHer', self::HERS, 'trash'],
         'deleted by a colleague together with an entry' => ['deletedWithAnEntry', self::HERS, 'trash'],
+        'deleted by a colleague with the same press as an entry it was not on' => ['deletedBesideAnEntry', self::NOTHING, 'trash'],
         'deleted by a colleague, last on an entry' => ['deletedFromAnEntry', self::NOTHING, 'trash'],
         'deleted by a colleague, never on a Page' => ['deletedUnused', self::NOTHING, 'trash'],
         'deleted by a colleague together with a hidden Page' => ['deletedWithAHiddenPage', self::NOTHING, 'trash'],
@@ -256,6 +257,12 @@ final class FileRightsTest extends TestCase
         $this->onAnEntry();
         $this->publishes('editor', self::OFEN, ['foto' => self::OFEN_PHOTO]);
         $this->deleted('editor');
+    }
+
+    private function deletedBesideAnEntry(): void
+    {
+        $this->made('editor');
+        $this->deletedWith(self::ENTRY, 'zweite');
     }
 
     private function deletedUnused(): void

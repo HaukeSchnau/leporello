@@ -70,6 +70,8 @@ export interface Editing {
   readonly content: Readonly<Record<string, unknown>>
   /** The editor's set creates the Page, which is not live yet. */
   readonly created: boolean
+  /** The files on the Page whose texts are somebody else's by now. */
+  readonly closed: ReadonlyArray<string>
   /** The live Status as the server last said it, or null for a Page that is not live yet. A media file's is always `listed`. */
   readonly live: string | null
   /** What the Status of a Page that is offline was before, which it comes back as. */
@@ -902,6 +904,8 @@ export const make = (options: {
   // The autosave sent last, while the tab has not heard whether the server took it: on its way, or its
   // answer got lost. The next one names it, so the server takes that one on top of it either way.
   let unheard: { readonly page: string; readonly request: Draft.Request } | undefined
+  // The changes of the last autosave that the server refused as somebody else's. The same again is no news.
+  let refusedAll: ReadonlyArray<Draft.Sent> = []
   // Saves are numbered as they are sent. An answer older than one already applied, or one a save
   // sent as the tab hid overtook, changes nothing.
   let sent = 0
@@ -1131,7 +1135,10 @@ export const make = (options: {
     const fromSet = isRead ? [] : lost.map(({ path, name, value }) => ({ key: setKey, path, label: name, value }))
     // Only what is safe in the browser is taken out of the server's set. Otherwise it stays there, and in the draft, until the person has read it.
     const isSafe = fromSet.length === 0 || keepGone(setKey, fromSet)
-    const live = behind && isSafe && changeSet !== null ? Draft.make({ ...record, changeSet: { ...changeSet, changes }, behind }) : whole
+    const left = behind && isSafe && changeSet !== null ? Draft.make({ ...record, changeSet: { ...changeSet, changes }, behind }) : whole
+    // What the server holds about a closed file goes back to what is online, which takes it out of the set there.
+    const closed = Object.fromEntries(inSet.flatMap(({ change, path }) => (left !== whole && change.page !== undefined && loaded.closed.includes(change.page) ? [[path, change.after] as const] : [])))
+    const live = { ...left, saved: { ...left.saved, ...closed } }
     const sorted = keysOf(loaded.page)
       .filter((key) => !key.endsWith(GONE))
       .flatMap(readCopy)
@@ -1162,6 +1169,8 @@ export const make = (options: {
       else if (!copy.offered && !unsorted.has(copy.key)) writeCopy({ ...copy, offered: true })
     }
     registry.set(reopeningAtom, false)
+    const library = registry.get(Library.libraryAtom)
+    if (library.kind === "loaded" && library.files.some((file) => file.readOnly !== true && loaded.closed.includes(file.id))) Library.refresh(registry)
     // The preview is asked for beside the record. One of a record that stayed on the screen, or that a save was still
     // on its way for, may show other values than it holds now, so it renders again.
     if (rendersAgain) registry.update(savesAtom, (saves) => saves + 1)
@@ -1205,6 +1214,7 @@ export const make = (options: {
         colours: options.dump.colours ?? {},
         content: record.fields,
         created: false,
+        closed: [],
         live: "listed",
         cameFrom: null,
         languages,
@@ -1290,6 +1300,7 @@ export const make = (options: {
         colours: options.dump.colours ?? {},
         content: content.fields,
         created,
+        closed: result.success.closed ?? [],
         live: created ? null : content.status,
         cameFrom: result.success.cameFrom ?? null,
         languages,
@@ -1320,8 +1331,6 @@ export const make = (options: {
     }
     // The record's own draft is as this tab saw it: what is new is what the person wrote elsewhere about a file the Page shows.
     const isAboutAFile = now !== undefined && now !== null && now.id === shown.draft.changeSet && now.rev === shown.draft.rev
-    // Or somebody else's Page shows it by now, and then the library says so.
-    if (isAboutAFile) Library.refresh(registry)
     return open(
       page,
       isAboutAFile
@@ -1429,17 +1438,10 @@ export const make = (options: {
         return null
       }
     }
-    const onFiles = result.failure._tag === "Api.Refused" && result.failure.status === 403 ? Draft.unsavedOnFiles(before.draft) : []
-    if (onFiles.length > 0) {
-      // Somebody else's Page has the photo too by now, so what the person writes on it has no place in this draft. The rest has.
-      registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.withoutUnsaved(draft, onFiles)))
-      Library.refresh(registry)
-      const words = onFiles.map((key) => before.draft.values[key]).filter((value) => Predicate.isString(value) && value !== "")
-      registry.set(
-        noticeAtom,
-        `Ein Foto oder Dokument dieser Seite steht inzwischen auch auf einer anderen Seite. ${words.length === 0 ? "" : `Nicht gespeichert ist, was du dazu geschrieben hast: ${words.map((text) => `„${text}“`).join(", ")}. `}${result.failure.message}`,
-      )
-      again = true
+    if (result.failure._tag === "Api.Refused" && result.failure.status === 403 && !Draft.sameChanges(request.changes, refusedAll) && Draft.unsavedOnFiles(before.draft).length > 0) {
+      // Somebody else's Page may have a photo by now that the person writes on. Read again, the record says so, and the rest is saved.
+      refusedAll = request.changes
+      await open(before.page)
       return null
     }
     switch (result.failure._tag) {
@@ -1730,7 +1732,9 @@ export const make = (options: {
       case "Api.Unauthorized":
         return unauthorized(result.failure)
       case "Api.Refused":
-        return registry.set(noticeAtom, result.failure.message)
+        // Read again, the record says what of it is somebody else's by now.
+        if (result.failure.status === 403 && here()) await open(target.page)
+        return (current()?.gone.length ?? 0) > 0 ? undefined : registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
         if (here() && tryNextAddress(target, result.failure.problems)) return putDraftOnline()
         return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(current(), result.failure.problems)}`)
@@ -1842,6 +1846,7 @@ export const make = (options: {
         unauthorized(result.failure)
         return null
       case "Api.Refused":
+        if (result.failure.status === 403) await open(target.page)
         return result.failure.message
       case "Api.Invalid":
         return `Das ließ sich nicht planen: ${listed(current(), result.failure.problems)}`
