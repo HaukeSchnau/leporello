@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "source": "769c325f56851de5c9dbae03ac28ba09c8e1238f",
+  "lockfiles": {
+    "composer.lock": "a1769c5f9707eadf5444a7f55f349fbbe8213062825b1a97db8c12c00a51553f",
+    "panel/bun.lock": "bf1057e84becfcbda21a7054815a0a5f175125c37d0eaefb36d5fe20902909fe"
+  },
+  "bundle": {
+    "panel/dist/assets/index-D5oVX3bh.js": "b8ca7ce5a3cfc404253af961be66e32fe7f173015e4395fdab8c05497c3ee761",
+    "panel/dist/assets/index-D7aCHaeo.css": "5fac4ddf2eadd90e5c5ac792b1e94cf42d57470e8c644036a38082141e9a2b00",
+    "panel/dist/assets/instrument-sans-latin-ext-wght-normal-B5bTHO_g.woff2": "c4fcfea41f2c1cfeea9211fa43679845454a1d0e0d7e95e069c7e73c4ae302d2",
+    "panel/dist/assets/instrument-sans-latin-wght-normal-BbzFLZTg.woff2": "2ee17598a98d8a59e4df8152d015bec9ab8e4d5672cc0ab42bef806b568e3971",
+    "panel/dist/assets/pdf-Dtn7RWci.js": "b3fe3244c75aac53f5e844e037b9e4fa4db0a73cc0248bfbbf8e63e774be5750",
+    "panel/dist/assets/pdf.worker-CkPfl9RK.js": "0223f404199f712a02026d31f0558cfbe9e1de5cd8e079c081cf2ff884636fbf",
+    "panel/dist/assets/pdf.worker-uxIyZ2-7.js": "6560f44a9dcc0a48ddfef9d661c4498df93b9abc27631c0f8e320f4e63b900a7",
+    "panel/dist/index.html": "629ae740092e25da7cd28424b497162ffdbc9de420a6f8420a775288797cf0e6"
+  }
+}

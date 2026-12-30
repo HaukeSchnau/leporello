@@ -1,0 +1,1 @@
+function e(e){return new Worker(`/panel/assets/pdf.worker-uxIyZ2-7.js`,{type:`module`,name:e?.name})}export{e as default};
