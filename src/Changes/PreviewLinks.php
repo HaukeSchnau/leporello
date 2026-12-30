@@ -28,7 +28,7 @@ final readonly class PreviewLinks
     /** `lpv_` and 128 random bits in URL-safe base64. */
     private const string FORMAT = '/\Alpv_[A-Za-z0-9_-]{22}\z/';
 
-    /** @param ?\Closure(string, string): ?ChangeSet $draftOf an author's draft of a Page as the panel shows it, for whoever opens or lists links */
+    /** @param ?\Closure(string, string): ?ChangeSet $draftOf an author's draft of a Page, for whoever opens or lists links */
     private function __construct(
         private string $folder,
         private Pending $pending,
@@ -39,9 +39,9 @@ final readonly class PreviewLinks
     public static function of(SiteFiles $site): self
     {
         $schema = $site->schema();
-        $sets = static fn (): EditingChangeSets => new EditingChangeSets($site->content, $schema, Publish::reading($site, $schema));
+        $sets = static fn (): EditingChangeSets => new EditingChangeSets($site->content, $schema, Publish::of($site, $schema));
 
-        return new self($site->storage('preview-links'), Pending::in($site->content, $schema->sourceLanguage()), new AtomicFiles($site->storage('tmp')), static fn (string $author, string $page): ?ChangeSet => $sets()->of($author, $page));
+        return new self($site->storage('preview-links'), Pending::in($site->content, $schema->sourceLanguage()), new AtomicFiles($site->storage('tmp')), static fn (string $author, string $page): ?ChangeSet => $sets()->linked($author, $page));
     }
 
     /** Those of the Site whose `content/` folder is $content, which are none when it has no folder for them. */

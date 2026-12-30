@@ -279,6 +279,8 @@ final class OAuthTest extends TestCase
         $this->tokens();
         $request = $this->authorization();
         $code = $this->consent();
+        [$file] = glob("$this->site/storage/oauth-codes/*.json") ?: [''];
+        $consent = (string) file_get_contents($file);
 
         $changed = $this->panel('POST', 'password/change', ['Content-Type' => 'application/json'], (string) json_encode(['current' => self::PASSWORD, 'password' => 'Dinkelbrot am Morgen']));
         self::assertSame(200, $changed['status'], $changed['body']);
@@ -289,6 +291,11 @@ final class OAuthTest extends TestCase
         self::assertSame(401, $this->mcp($tokens['access_token'])['status'], 'Its access token does not last out the hour.');
         $late = $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'client_id' => $request['client_id'], 'redirect_uri' => $request['redirect_uri'], 'code_verifier' => self::VERIFIER, 'resource' => $this->base() . '/mcp']);
         self::assertSame([400, 'invalid_grant'], [$late['status'], self::at(self::decode($late['body']), 'error')], 'Nor does a consent on its way become a connection.');
+
+        // One whose code is written only after the change, since both came at once.
+        file_put_contents($file, $consent);
+        $later = $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'client_id' => $request['client_id'], 'redirect_uri' => $request['redirect_uri'], 'code_verifier' => self::VERIFIER, 'resource' => $this->base() . '/mcp']);
+        self::assertSame([400, 'invalid_grant'], [$later['status'], self::at(self::decode($later['body']), 'error')]);
     }
 
     public function testADisabledAccountsConnectionRefreshesOnlyOnceItIsEnabledAgain(): void

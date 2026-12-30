@@ -62,6 +62,41 @@ final class AreasRoleTest extends TestCase
         self::assertArrayNotHasKey('readOnly', $listed[self::OFEN_PHOTO]);
     }
 
+    public function testHerEntryGoesOnlineWithoutWhatSheWroteOnAPhotoThatIsElsewhereByNow(): void
+    {
+        $photo = $this->newPhoto('areas');
+        $this->publishes('areas', self::OFEN, ['foto' => $photo]);
+        $saved = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Der neue Ofen'], ['page' => $photo, 'field' => 'caption', 'before' => null, 'after' => 'Von Rita']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $this->publishes('editor', self::KURS, ['bild' => $photo]);
+
+        // Her draft still says it, so that the panel can show it to her, and what is no longer hers to say.
+        $read = self::body($this->api('GET', 'pages/' . self::OFEN));
+        $draft = $read['changeSet'] ?? null;
+        self::assertIsArray($draft);
+        self::assertSame([['title', 'caption'], [$photo]], [array_column(self::rows($draft['changes']), 'field'), $read['closed'] ?? null]);
+        self::assertNotTheirs($this->api('POST', 'pages/' . self::OFEN . '/change-set/publish', ['changeSet' => $draft['id'], 'rev' => $draft['rev'], 'with' => $draft['with']]));
+
+        // Discarded and taken back, it is whole again, and listed meanwhile among what she can have back.
+        $discarded = $this->api('POST', 'pages/' . self::OFEN . '/change-set/discard', ['changeSet' => $draft['id'], 'rev' => $draft['rev'], 'with' => $draft['with']]);
+        self::assertSame(200, $discarded['status'], $discarded['body']);
+        self::assertStringContainsString('Der neue Ofen', $this->api('GET', 'trash')['body']);
+        $back = $this->api('POST', 'pages/' . self::OFEN . '/change-set/restore', ['id' => $draft['id']]);
+        self::assertSame(200, $back['status'], $back['body']);
+        $draft = self::body($this->api('GET', 'pages/' . self::OFEN))['changeSet'] ?? null;
+        self::assertIsArray($draft);
+        self::assertSame(['title', 'caption'], array_column(self::rows($draft['changes']), 'field'));
+
+        // As the panel saves once it has shown her the words.
+        $saved = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['changeSet' => $draft['id'], 'rev' => $draft['rev'], 'with' => $draft['with'], 'changes' => [['field' => 'title', 'after' => 'Der neue Ofen'], ['page' => $photo, 'field' => 'caption', 'before' => null, 'after' => null]]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $now = self::body($saved)['changeSet'] ?? null;
+        self::assertIsArray($now);
+        self::assertIsInt($now['rev']);
+        $this->publishDraftOn(self::OFEN, $now['rev']);
+        self::assertSame(['Der neue Ofen', null], [self::text(self::decode($this->read('content/ofen/page.json')), 'fields', 'title'), $this->says($photo, 'caption')]);
+    }
+
     public function testHerPhotoIsNoLongerHersOnceSomebodyPutsItElsewhere(): void
     {
         $photo = $this->newPhoto('areas');
@@ -119,7 +154,7 @@ final class AreasRoleTest extends TestCase
         $set = static fn (string $page): array => ['note' => 'Neuer Titel', 'changes' => [['op' => 'set', 'page' => $page, 'field' => 'title', 'value' => 'Vom Assistenten']]];
 
         self::assertStringContainsString('neuigkeit', $this->toolError('propose_change', $set(self::KURS)));
-        self::assertStringContainsString('not online', $this->toolError('get_page', ['page' => self::HIDDEN]));
+        self::assertSame(str_replace('gibt-es-nicht', 'entwurf', $this->toolError('get_page', ['page' => 'gibt-es-nicht'])), $this->toolError('get_page', ['page' => 'entwurf']), 'It hears nothing of a Page that is not online.');
         self::assertSame([], $this->pendingFiles());
         $site = $this->tool('get_site', new \stdClass());
         self::assertSame([['neuigkeit'], false], [array_column(self::rows($site['templates']), 'name'), in_array(self::HIDDEN, array_column(self::rows($site['pages']), 'id'), true)]);

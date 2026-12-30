@@ -106,19 +106,19 @@ final readonly class Accounts
             if (!is_string($hash) || !hash_equals($hash, hash('sha256', $secret))) {
                 throw new AccountError('The setup secret is wrong. Mint one with leporello setup:secret.');
             }
-            $account = new Account(Ids::new('us'), $email, 'admin');
-            $this->write((object) [
-                'id' => $account->id,
+            $record = (object) [
+                'id' => Ids::new('us'),
                 'email' => $email,
-                'role' => $account->role,
+                'role' => 'admin',
                 'passwordHash' => password_hash($password, ...self::algorithm()),
                 'createdAt' => TestHooks::now(),
                 'disabledAt' => null,
                 'passwordLink' => null,
-            ]);
+            ];
+            $this->write($record);
             unlink($this->setupFile);
 
-            return $account;
+            return self::account($record);
         });
     }
 
@@ -304,7 +304,8 @@ final readonly class Accounts
             if ($record === null || self::status($record) !== 'active' || !is_string($record->passwordHash) || strlen($current) > self::MAX_PASSWORD_BYTES || !password_verify($current, $record->passwordHash)) {
                 return null;
             }
-            $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null]);
+            $record = (object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null];
+            $this->write($record);
 
             return self::account($record);
         });
@@ -407,6 +408,17 @@ final readonly class Accounts
         $record = $this->record($id);
 
         return $record !== null && self::status($record) === 'active' ? self::account($record) : null;
+    }
+
+    /**
+     * Whose session $session is, while the account is active and has the password it had as the session began. A login
+     * with the old password may still be on its way as a new one ends every session there is.
+     */
+    public function behind(Session $session): ?Account
+    {
+        $account = $this->find($session->accountId);
+
+        return $account !== null && in_array($session->passwordMark, [null, $account->passwordMark], true) ? $account : null;
     }
 
     public function secondFactors(string $id): SecondFactors
@@ -687,7 +699,13 @@ final readonly class Accounts
             throw new \RuntimeException('An account file is broken.');
         }
 
-        return new Account($record->id, $record->email, $record->role, is_string($record->name ?? null) ? $record->name : null);
+        return new Account(
+            $record->id,
+            $record->email,
+            $record->role,
+            is_string($record->name ?? null) ? $record->name : null,
+            is_string($record->passwordHash ?? null) ? hash('sha256', $record->passwordHash) : '',
+        );
     }
 
     private function file(string $id): string

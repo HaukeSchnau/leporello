@@ -13,12 +13,12 @@ use Leporello\Schema\Site;
 use Leporello\Schema\Template;
 
 /**
- * What decides each Page's URLs, and nothing else: where it sits in `content/`, the Translation paths it
- * holds in each language, and its slug Translations. It is small enough to move through the Change log
+ * What decides each Page's URLs and whether visitors find it there, and nothing else: where it sits in `content/`, the
+ * Translation paths it holds in each language, its slug Translations, and whether it is a draft. It is small enough to move through the Change log
  * in either direction, so the URLs a Site had at every seq can be worked out from its URLs now (the
  * redirects), and the URLs a Change set would leave before it goes live (Publish).
  *
- * @phpstan-type Entry array{id: string, langs: array<string, list<string>>, slugs: array<string, string>}
+ * @phpstan-type Entry array{id: string, isDraft: bool, langs: array<string, list<string>>, slugs: array<string, string>}
  * @phpstan-type Problem array{page: string, field: string, lang?: string, message: string}
  */
 final readonly class UrlState
@@ -94,7 +94,7 @@ final readonly class UrlState
     public function through(array $changes, bool $forward): self
     {
         $source = $this->languages[0];
-        $changes = array_values(array_filter($changes, static fn (FieldChange $change) => in_array($change->field, ['$page', '$path'], true) || $change->translates($source)));
+        $changes = array_values(array_filter($changes, static fn (FieldChange $change) => in_array($change->field, ['$page', '$path', Page::STATUS], true) || $change->translates($source)));
         if ($changes === []) {
             return $this;
         }
@@ -143,6 +143,9 @@ final readonly class UrlState
         $index = self::index($pages);
         foreach ($changes as $change) {
             $at = $index[$change->page] ?? null;
+            if ($at !== null && $change->field === Page::STATUS) {
+                $pages[$at] = ['isDraft' => $side($change) === 'draft'] + $pages[$at];
+            }
             if ($at === null || $change->lang === null || !$change->translates($source)) {
                 continue;
             }
@@ -170,6 +173,11 @@ final readonly class UrlState
     public function id(string $path): ?string
     {
         return $this->pages[$path]['id'] ?? null;
+    }
+
+    public function isDraft(string $path): bool
+    {
+        return $this->pages[$path]['isDraft'] ?? false;
     }
 
     /**
@@ -287,7 +295,7 @@ final readonly class UrlState
             }
         }
 
-        return ['id' => $page->id, 'langs' => $langs, 'slugs' => $slugs];
+        return ['id' => $page->id, 'isDraft' => $page->status === 'draft', 'langs' => $langs, 'slugs' => $slugs];
     }
 
     /**

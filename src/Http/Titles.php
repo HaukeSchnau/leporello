@@ -13,14 +13,15 @@ use Leporello\Media\Library;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
+use Leporello\Users\Access;
 
-/** What the Pages and files that a change mentions are called, those that are deleted too. */
+/** What the Pages and files that a change mentions are called, those that are deleted too. A file that the person may not use has no name for them. */
 final class Titles
 {
     /** @var array<string, ?string> */
     private array $known = [];
 
-    public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly Library $library, private readonly History $history) {}
+    public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly Library $library, private readonly History $history, private readonly ?Access $access) {}
 
     /** What the panel calls the live Page $id in every list: the start page and the one for wrong addresses go by what they are for. */
     public static function purpose(Pages $pages, string $id): ?string
@@ -54,6 +55,9 @@ final class Titles
 
     private function look(string $record): ?string
     {
+        if (Ids::isMedia($record) && $this->access?->mayUse($record) === false) {
+            return null;
+        }
         $title = match (true) {
             $record === Page::SITE => $this->schema->siteFields()?->label,
             Ids::isMedia($record) => $this->library->get($record)?->field('title'),

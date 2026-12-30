@@ -96,8 +96,9 @@ final readonly class GetPage implements Tool
         $pages = new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
         $id = $pages->idOf($ref);
         $path = $id === null ? null : $pages->pathOf($id);
+        $none = new ToolError("No page has the id or path $ref. get_site lists every page.");
         if ($id === null || $path === null) {
-            throw new ToolError("No page has the id or path $ref. get_site lists every page.");
+            throw $none;
         }
         try {
             $page = $pages->get($id);
@@ -105,13 +106,14 @@ final readonly class GetPage implements Tool
             throw new ToolError("The page $path cannot be read: {$e->getMessage()} leporello check reports it.");
         }
         if ($this->site->access?->mayRead($page) === false) {
-            throw new ToolError("The page $path is not online, and the person you work for may not change it.");
+            throw $none;
         }
         $template = $schema->template($page->template)
             ?? throw new ToolError("The page $path has the template $page->template, which the Schema does not declare.");
 
         // Of a Page that is somebody else's, what visitors see.
-        $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : [], $this->site->access?->mayCreate($page->template) === false);
+        $isOthers = $this->site->access?->mayCreate($page->template) === false;
+        $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : [], $isOthers);
         $read->addAll();
         $tree = UrlTree::of($this->site);
         $url = $tree->urls($path)[$schema->sourceLanguage()] ?? null;
@@ -125,7 +127,7 @@ final readonly class GetPage implements Tool
             'version' => $page->version(),
             'fields' => $read->fields,
             'sections' => $read->sections,
-            'pendingProposals' => $this->pendingProposals($page, $schema->sourceLanguage()),
+            'pendingProposals' => $isOthers ? [] : $this->pendingProposals($page, $schema->sourceLanguage()),
         ];
     }
 

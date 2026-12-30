@@ -70,6 +70,13 @@ final class ConditionalFieldsTest extends TestCase
 
         $this->publish([[self::KURS, 'ort', 'anderer', 'backstube'], ['pg_01JFQ9ABSCHN1TTE0000000000', self::HERO . '/ort', 'anderer', 'backstube']]);
         self::assertSame([0, 0, 0], [$this->search('Rathaussaal')['total'], $this->search('Town hall', 'en')['total'], $this->search('Bürgerhalle')['total']]);
+
+        // Nor does the list of Pages name the Section by it.
+        $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig ruht 24h');
+        $pages = self::decode($this->request('GET', '/panel/api/pages', ['Cookie' => $this->owner['cookie']])['body'])['pages'];
+        self::assertIsArray($pages);
+        self::assertStringNotContainsString('Bürgerhalle', (string) json_encode($pages, JSON_UNESCAPED_UNICODE));
+        self::assertStringContainsString('Brot vom Hafen', (string) json_encode($pages, JSON_UNESCAPED_UNICODE));
     }
 
     public function testAValueThatMakesARequiredFieldShowNeedsItFilled(): void

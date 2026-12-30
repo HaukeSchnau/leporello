@@ -47,7 +47,8 @@ export function PhotoDetails(props: { readonly file: Api.MediaFile; /** Of the i
 /** The description of a photo that stands on Pages of others too, so it is theirs to change. */
 function Settled({ file, required }: { readonly file: Api.MediaFile; readonly required: boolean }) {
   const auth = useAtomValue(Panel.authAtom)
-  const whom = People.whom(auth.kind === "in" ? (auth.session.ask ?? []) : [])
+  // Whose role changed while they are logged in hears no names before the next login.
+  const whom = People.whom((auth.kind === "in" ? auth.session.ask : undefined) ?? ["jemand, der die ganze Website bearbeitet"])
   return (
     <div className="fld alt">
       <span className="fld-l">Beschreibung</span>

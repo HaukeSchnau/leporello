@@ -183,6 +183,44 @@ final class AreasLaterTest extends TestCase
         self::assertSame([404, 303], [$this->get($old)['status'], $this->get($news)['status']]);
     }
 
+    public function testALinkShowsNothingOfAPhotoThatItsAuthorMayNoLongerDescribe(): void
+    {
+        $this->publishes('editor', self::OFEN, ['foto' => self::KURS_PHOTO]);
+        $link = $this->being('editor', function (): string {
+            $saved = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Ofen im Entwurf'], ['page' => self::KURS_PHOTO, 'field' => 'alt', 'before' => 'Anna Möwe vor der Backstube', 'after' => 'Noch von Ben']]]);
+            self::assertSame(200, $saved['status'], $saved['body']);
+
+            return (string) parse_url(self::text(self::body($this->api('POST', 'pages/' . self::OFEN . '/preview-links')), 'link', 'url'), PHP_URL_PATH);
+        });
+        $shows = function () use ($link): array {
+            $opened = $this->get($link);
+            self::assertSame(303, $opened['status']);
+            $body = $this->request('GET', $opened['headers']['location'], ['Cookie' => explode(';', $opened['headers']['set-cookie'])[0]])['body'];
+
+            return [str_contains($body, 'Ofen im Entwurf'), str_contains($body, 'Noch von Ben')];
+        };
+        self::assertSame([true, true], $shows());
+
+        $this->become($this->ids['editor'], 'areas');
+
+        self::assertSame([true, false], $shows());
+    }
+
+    public function testTheLinksSomeoneMadeEndWithTheirAccount(): void
+    {
+        $links = $this->being('editor', function (): array {
+            $this->draftOn(self::HIDDEN, ['title' => 'Noch von Ben']);
+            $this->draftOn(self::OFEN, ['title' => 'Ofen im Entwurf']);
+
+            return array_map(fn (string $page): string => (string) parse_url(self::text(self::body($this->api('POST', "pages/$page/preview-links")), 'link', 'url'), PHP_URL_PATH), [self::HIDDEN, self::OFEN]);
+        });
+        self::assertSame(303, $this->get($links[1])['status']);
+
+        self::assertSame(200, $this->being('admin', fn (): int => $this->api('POST', "accounts/{$this->ids['editor']}/disable")['status']));
+
+        self::assertSame([404, 404], [$this->get($links[0])['status'], $this->get($links[1])['status']]);
+    }
+
     public function testOfTwoAdminsWhoDoItToEachOtherAtOnceOneStays(): void
     {
         $this->become($this->ids['editor'], 'admin');
@@ -218,6 +256,23 @@ final class AreasLaterTest extends TestCase
         self::assertSame(1, preg_match('/^Set-Cookie: (leporello_session=[^;]+)/mi', $answer, $cookie), $answer);
         $accounts = $this->request('GET', '/panel/api/accounts', ['Cookie' => $cookie[1] ?? '']);
         self::assertSame([403, 'enrol'], [$accounts['status'], self::decode($accounts['body'])['code'] ?? null]);
+    }
+
+    public function testALoginUnderWayWithTheOldPasswordOpensNothingOnceThereIsANewOne(): void
+    {
+        $this->restartServer(['PHP_CLI_SERVER_WORKERS' => '4', 'LEPORELLO_TEST_PAUSE_AT' => 'session:3', 'LEPORELLO_TEST_TRACE' => '1']);
+        $login = $this->starts(null, 'POST', 'login', ['email' => self::RITA, 'password' => self::THEIR_PASSWORD]);
+        for ($until = microtime(true) + 30; !str_contains($this->serverLog(), ' session '); usleep(5_000)) {
+            self::assertLessThan($until, microtime(true), 'The login never came to its session.');
+        }
+
+        $changed = $this->being('areas', fn (): array => $this->api('POST', 'password/change', ['current' => self::THEIR_PASSWORD, 'password' => 'Dinkelbrot am Morgen']));
+        self::assertSame(200, $changed['status'], $changed['body']);
+        $answer = (string) stream_get_contents($login);
+
+        self::assertSame(1, preg_match('/^Set-Cookie: (leporello_session=[^;]+)/mi', $answer, $cookie), $answer);
+        self::assertSame(401, $this->request('GET', '/panel/api/pages', ['Cookie' => $cookie[1] ?? ''])['status']);
+        self::assertSame(200, $this->request('GET', '/panel/api/pages', ['Cookie' => explode(';', $changed['headers']['set-cookie'])[0]])['status'], 'The session with the new one goes on.');
     }
 
     public function testSomeoneWhoWasAnAdminForAMomentGoesOnWriting(): void

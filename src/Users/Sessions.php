@@ -34,8 +34,8 @@ final readonly class Sessions
     {
         $this->sweep();
         $id = self::randomToken();
-        $session = new Session($account->id, self::randomToken(), time() + $stage->lifetimeSeconds(), $stage);
-        $this->files->replace($this->file($id), Json::encode(['account' => $session->accountId, 'csrf' => $session->csrf, 'expiresAt' => $session->expiresAt, 'stage' => $stage->value]));
+        $session = new Session($account->id, self::randomToken(), time() + $stage->lifetimeSeconds(), $stage, $account->passwordMark);
+        $this->write($this->file($id), $session);
 
         return [$id, $session];
     }
@@ -83,7 +83,13 @@ final readonly class Sessions
             return null;
         }
 
-        return new Session($record->account, $record->csrf, $record->expiresAt, $stage);
+        return new Session($record->account, $record->csrf, $record->expiresAt, $stage, is_string($record->password ?? null) ? $record->password : null);
+    }
+
+    private function write(string $file, Session $session): void
+    {
+        $this->files->replace($file, Json::encode(['account' => $session->accountId, 'csrf' => $session->csrf, 'expiresAt' => $session->expiresAt, 'stage' => $session->stage->value]
+            + ($session->passwordMark === null ? [] : ['password' => $session->passwordMark])));
     }
 
     public function end(string $id): void
@@ -117,7 +123,7 @@ final readonly class Sessions
                 continue;
             }
             $ends = time() + $stage->lifetimeSeconds();
-            $this->files->replace($file, Json::encode(['account' => $account->id, 'csrf' => $session->csrf, 'expiresAt' => $stage === Stage::Full ? $ends : min($session->expiresAt, $ends), 'stage' => $stage->value]));
+            $this->write($file, new Session($account->id, $session->csrf, $stage === Stage::Full ? $ends : min($session->expiresAt, $ends), $stage, $session->passwordMark));
         }
     }
 

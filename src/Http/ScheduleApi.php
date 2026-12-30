@@ -182,7 +182,7 @@ final readonly class ScheduleApi
         $record = (string) $set->record();
         $pages = new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
         $page = Ids::isPage($record) && $pages->pathOf($record) !== null ? $pages->get($record) : null;
-        $words = new ChangeWords($this->site->schema(), (new Titles($this->site->schema(), $pages, Library::of($this->site), new History($this->site, $this->publish)))->of(...));
+        $words = new ChangeWords($this->site->schema(), (new Titles($this->site->schema(), $pages, Library::of($this->site), new History($this->site, $this->publish), $this->site->access))->of(...));
 
         return $words->would($set, $record, $page, fn (): ?Page => $page === null ? null : $this->publish->preview($page, $set->changes));
     }

@@ -7,6 +7,15 @@ const valid = () => true
 const SET = "cs_01JFQC0A1T0000000000000001"
 
 describe("Draft", () => {
+  it("names a photo that only this tab put on the Page, also when its description is on the server", () => {
+    const [photo, other] = ["md_01JFQB00000000000000000000", "md_01JFQB0FEN0000000000000000"]
+    const alt = Draft.otherKey(photo, "alt")
+    const draft = Draft.make({ keys: ["bild", alt], live: { bild: other, [alt]: "Ein Laib Brot" }, changeSet: null })
+    expect([...Draft.unsavedFiles(draft)]).toEqual([])
+    expect([...Draft.unsavedFiles(Draft.edit(Draft.edit(draft, "bild", photo), alt, "Zwei Laibe"))]).toEqual([photo])
+    expect([...Draft.unsavedFiles(Draft.edit(Draft.make({ keys: ["bild", alt], live: { bild: photo, [alt]: null }, changeSet: null }), alt, "Zwei Laibe"))], "It is there already.").toEqual([])
+  })
+
   it("counts Field changes, not edits, and steps back through them", () => {
     let draft = fresh()
     draft = Draft.settle(Draft.edit(draft, "title", "Brotbackkurs am"))

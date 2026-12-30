@@ -1,5 +1,6 @@
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import { AltText } from "./AltText.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -9,6 +10,7 @@ import { Sections } from "./Sections.ts"
 // An update of the Site can remove a Field, a Section type, an Embed, a list's sub-field or a language, or make a text a list, that
 // drafts still hold a value for. The server takes nothing typed there, and would refuse everything around it
 // too. So such values are taken out of a draft as it opens: the person reads them and copies what they need.
+// The same goes for what someone wrote on a photo that a Page which isn't theirs has by now.
 // What lies on the live Page anyway stays where it is, since the draft did not put it there.
 
 /** What the Schema says of the record: its Fields, what they may hold, and the languages it is translated into. */
@@ -17,6 +19,8 @@ export interface Known {
   readonly embeds: Dump.Embeds
   readonly kit: Dump.Kit
   readonly languages: ReadonlyArray<string>
+  /** The files whose texts are somebody else's by now. */
+  readonly closed: ReadonlyArray<string>
 }
 
 type Values = Readonly<Record<string, unknown>>
@@ -114,6 +118,15 @@ const stackAt = (known: Known, path: string): Dump.SectionsField | undefined => 
 
 /** What stays of one entry, or undefined when all of it is gone. */
 const stays = (known: Known, live: Values, values: Values, { path, value }: Entry, lost: Array<Lost>): Entry | undefined => {
+  const [file = "", ofFile = ""] = path.startsWith("md_") ? path.split("/") : []
+  if (known.closed.includes(file) && !ofFile.startsWith("$")) {
+    const colon = ofFile.indexOf(":")
+    const text = colon === -1 ? value : Draft.translatedValue(value)
+    // A point is nothing to copy.
+    if (Predicate.isString(text) && isTyped(text, colon === -1 ? live[path] : Draft.translatedValue(live[path])))
+      lost.push({ path, name: `${AltText.label(ofFile.slice(colon + 1))}${colon === -1 ? "" : ` (${ofFile.slice(0, colon)})`}`, value: text })
+    return undefined
+  }
   // A photo's point is no Field of the Schema's, and no update takes it away.
   if (path.startsWith("$") || path.startsWith("md_") || (path === "focus" && "$media" in live)) return { path, value }
   const colon = path.indexOf(":")
@@ -160,7 +173,8 @@ const stays = (known: Known, live: Values, values: Values, { path, value }: Entr
 /**
  * Takes out of `entries` what the Schema has no place for any more. `live` holds the live values by Draft key,
  * and `values` the record with the entries in it, which says of what type each Section is. What is said about a
- * photo stays whatever became of the Field that showed it: it is the draft of the photo.
+ * photo stays whatever became of the Field that showed it, since it is the draft of the photo, unless the photo is
+ * closed to the person.
  */
 export const sort = (known: Known, live: Values, values: Values, entries: ReadonlyArray<Entry>): { readonly kept: ReadonlyArray<Entry>; readonly lost: ReadonlyArray<Lost> } => {
   const lost: Array<Lost> = []

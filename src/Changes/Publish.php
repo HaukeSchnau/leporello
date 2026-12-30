@@ -157,7 +157,13 @@ final readonly class Publish
 
     private function approverOf(ChangeSet $set): ?Access
     {
-        return $this->accessOf === null ? null : ($this->accessOf)($this->answersFor($set));
+        return $this->accessOf($this->answersFor($set));
+    }
+
+    /** What the person behind $author may change now, null for what no person did, and for a caller that only asks. */
+    public function accessOf(string $author): ?Access
+    {
+        return $this->accessOf === null ? null : ($this->accessOf)($author);
     }
 
     /**

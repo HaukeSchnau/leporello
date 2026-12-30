@@ -9,12 +9,18 @@ export function GoneFields(props: { readonly gone: ReadonlyArray<Editor.Gone>; r
   const id = useId()
   if (props.gone.length === 0) return null
   const [one] = props.gone.length === 1 ? props.gone : []
+  // A photo that somebody else's Page has too by now, rather than a Field that an update took away.
+  const isOnFiles = props.gone.every((entry) => entry.path.startsWith("md_"))
   return (
     <section className="card conflicts" aria-labelledby={id}>
       <h2 className="cf-h" id={id}>
-        {one === undefined ? `${props.gone.length} Felder gibt es so nicht mehr` : `Das Feld „${one.label}“ gibt es so nicht mehr`}
+        {isOnFiles ? "Was du zu einem Foto geschrieben hast, geht nicht mit online" : one === undefined ? `${props.gone.length} Felder gibt es so nicht mehr` : `Das Feld „${one.label}“ gibt es so nicht mehr`}
       </h2>
-      <p className="cf-p">Du hattest hier etwas geschrieben, das noch nicht online war. Inzwischen wurde die Website umgebaut. Brauchst du den Text noch, kopier ihn dir und setz ihn an anderer Stelle ein.</p>
+      <p className="cf-p">
+        {isOnFiles
+          ? "Das Foto steht inzwischen auch auf einer Seite, die du nicht bearbeitest, und seine Beschreibung gilt überall, wo es steht. Beim Foto steht, wer sie ändern kann. Kopier deinen Text und gib ihn weiter, wenn er noch gebraucht wird."
+          : "Du hattest hier etwas geschrieben, das noch nicht online war. Inzwischen wurde die Website umgebaut. Brauchst du den Text noch, kopier ihn dir und setz ihn an anderer Stelle ein."}
+      </p>
       {props.gone.map((entry) => (
         <Entry key={`${entry.key} ${entry.path}`} entry={entry} context={props.context} />
       ))}

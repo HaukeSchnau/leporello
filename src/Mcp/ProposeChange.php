@@ -141,6 +141,8 @@ final readonly class ProposeChange implements Tool
         $changes = $proposal->changes();
         if ($changes !== []) {
             $publish = Publish::of($this->site, $schema);
+            // Before a problem tells something of a file that is not theirs to use.
+            $publish->demand($changes);
             $proposal->locate([...$publish->problemsOf($changes), ...$publish->clashesAfter($changes)]);
         } elseif ($proposal->problems() === []) {
             $proposal->problem('changes', 'change nothing: every value is already as given');

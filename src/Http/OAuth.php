@@ -167,7 +167,7 @@ final readonly class OAuth
     {
         $sessions = Sessions::of($this->site);
         $session = $sessions->find($p['login']);
-        $account = $session?->stage === Stage::SecondFactor ? Accounts::of($this->site)->find($session->accountId) : null;
+        $account = $session?->stage === Stage::SecondFactor ? Accounts::of($this->site)->behind($session) : null;
         if ($account === null) {
             return $this->consentPage(401, $client, $p, 'Die Anmeldung ist abgelaufen. Melde dich bitte noch einmal an.');
         }

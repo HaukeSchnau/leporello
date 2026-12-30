@@ -104,7 +104,7 @@ final class HistoryApi
         $this->people = People::of($site);
         $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->history = new History($site, $this->publish);
-        $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history))->of(...), $this->history->bringsBack(...));
+        $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history, $site->access))->of(...), $this->history->bringsBack(...));
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
         $this->trash = new Trash($site, $this->publish, $this->history, $this->sets);
     }
@@ -124,10 +124,10 @@ final class HistoryApi
         $more = false;
         $looked = 0;
         foreach ($this->seqs($who, $record) as $seq) {
-            $set = $seq < $before ? $this->log->changeSet($seq) : null;
+            $set = $seq < $before ? $this->theirPart($this->log->changeSet($seq)) : null;
             foreach ($set === null || !$set->isShownInHistory() ? [] : $this->entries($seq, $set) as $entry) {
                 $key = $entry['record'] . ' ' . ($entry['who']['id'] ?? $entry['who']['name']);
-                $isTheirs = $entry['record'] === null ? $this->site->access?->covers($set->changes ?? []) !== false : $this->site->access?->mayChange($entry['record']) !== false;
+                $isTheirs = $entry['record'] === null ? $this->site->access?->covers($set->changes ?? []) !== false : $this->isTheirs($entry['record']);
                 if ($isTheirs && ($record === null || $entry['record'] === $record || $entry['record'] === null) && !(isset($query['once']) && isset($seen[$key]))) {
                     $seen[$key] = true;
                     $entries[] = $entry;
@@ -181,12 +181,24 @@ final class HistoryApi
     /** @return list<int>|null the entries on what the person may change, or null for all, when that is the whole Site */
     private function theirs(): ?array
     {
-        $access = $this->site->access;
-        if ($access === null || $access->isWhole()) {
+        if ($this->site->access === null || $this->site->access->isWhole()) {
             return null;
         }
 
-        return $this->theirs ??= array_merge([], ...array_map($this->history->of(...), array_values(array_filter($this->history->records(), static fn (string $record): bool => $access->mayChange($record) === true))));
+        return $this->theirs ??= array_merge([], ...array_map($this->history->of(...), array_values(array_filter($this->history->records(), $this->isTheirs(...)))));
+    }
+
+    private function isTheirs(string $record): bool
+    {
+        return $this->site->access === null || $this->site->access->mayChange($record) === true;
+    }
+
+    /** $set without what it says about files that are not the person's, which may show on their Pages all the same; null when that is all of it. */
+    private function theirPart(?ChangeSet $set): ?ChangeSet
+    {
+        $changes = array_values(array_filter($set->changes ?? [], fn (FieldChange $change): bool => !Ids::isMedia($change->page) || $this->isTheirs($change->page)));
+
+        return $set === null || ($changes === [] && $set->changes !== []) ? null : $set->withChanges($changes);
     }
 
     /** @return list<array{id: string, name: string}> everyone the history names, by name, and who stands for what no person did */
@@ -289,7 +301,7 @@ final class HistoryApi
             return $own;
         }
         $seqs = array_fill_keys($own, true);
-        foreach (array_keys(Uses::inPage($this->pages->get($record))) as $file) {
+        foreach (array_filter(array_keys(Uses::inPage($this->pages->get($record))), $this->isTheirs(...)) as $file) {
             foreach (array_diff($this->history->of($file), array_keys($seqs)) as $seq) {
                 if ($this->history->set($seq)?->describesFiles() === true) {
                     $seqs[$seq] = true;
@@ -335,7 +347,7 @@ final class HistoryApi
                 $more = true;
                 break;
             }
-            $set = $this->history->set($seq);
+            $set = $this->theirPart($this->history->set($seq));
             if ($set === null) {
                 continue;
             }
@@ -387,7 +399,7 @@ final class HistoryApi
         $gone = [];
         foreach (Mentions::in(Pages::json($page)) as $id) {
             if (Ids::isMedia($id) ? !$this->library->holds($id) : $this->pages->pathOf($id) === null) {
-                $item = $this->trash->item($id);
+                $item = Ids::isMedia($id) && !$this->isTheirs($id) ? null : $this->trash->item($id);
                 $gone[] = ['record' => $id, 'title' => $item === null ? null : Trash::title($item['page'] ?? $item['file']), 'trash' => $item !== null];
             }
         }
@@ -448,7 +460,7 @@ final class HistoryApi
             $files = [];
             foreach (Mentions::in(Pages::json($then[0])) as $id) {
                 if (Ids::isMedia($id) && !$this->library->holds($id)) {
-                    $files[$id] = $this->history->deletedMedia($id);
+                    $files[$id] = $this->site->access?->mayUse($id) === false ? null : $this->history->deletedMedia($id);
                 }
             }
 
@@ -464,8 +476,7 @@ final class HistoryApi
      */
     public function trash(array $drafts): array
     {
-        $access = $this->site->access;
-        $items = array_values(array_filter($this->trash->items(), static fn (array $item): bool => $access === null || ($item['page'] === null ? $access->mayChange($item['record']) === true : $access->mayCreate($item['page']->template))));
+        $items = array_values(array_filter($this->trash->items(), fn (array $item): bool => $item['page'] === null ? $this->isTheirs($item['record']) : $this->site->access?->mayCreate($item['page']->template) !== false));
 
         return PanelApi::json(200, ['trash' => array_map(function (array $item) use ($items): array {
             $was = $item['page'] ?? $item['file'];

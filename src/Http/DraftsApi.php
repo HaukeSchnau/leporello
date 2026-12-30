@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\ChangeWords;
 use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Takeover;
@@ -61,7 +62,7 @@ final readonly class DraftsApi
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
         $this->pages = new Pages($site->content, new AtomicFiles("$site->content/.changes/tmp"));
         $this->people = People::of($site);
-        $this->titles = new Titles($this->schema, $this->pages, Library::of($site), new History($site, $this->publish));
+        $this->titles = new Titles($this->schema, $this->pages, Library::of($site), new History($site, $this->publish), $site->access);
         $this->words = new ChangeWords($this->schema, $this->titles->of(...));
     }
 
@@ -84,7 +85,8 @@ final readonly class DraftsApi
     {
         return array_map(
             fn (ChangeSet $set): array => ['at' => $set->rejectedAt(), 'rev' => $set->rev] + array_intersect_key($this->entry($account, $set), array_flip(['id', 'record', 'title', 'what', 'created'])),
-            $this->theirs($this->sets->dropped(PanelApi::author($account))),
+            // What such a draft says about a file that is closed to them by now takes nothing away from it.
+            array_values(array_filter($this->sets->dropped(PanelApi::author($account)), fn (ChangeSet $set): bool => $this->theirs([$set->withChanges(array_values(array_filter($set->changes, static fn (FieldChange $change): bool => $change->page === $set->record())))]) !== [])),
         );
     }
 
@@ -97,14 +99,14 @@ final readonly class DraftsApi
         return array_values(array_filter($sets, fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false));
     }
 
-    /** @return list<Draft> what colleagues have open on $record and, for a Page, on the files it shows online, the one saved last first */
+    /** @return list<Draft> what colleagues have open that the person may change, on $record and, for a Page, on the files it shows online, the one saved last first */
     public function besides(Account $account, string $record): array
     {
         $there = [$record => true] + (Ids::isPage($record) && $this->pages->pathOf($record) !== null ? Uses::inPage($this->pages->get($record)) : []);
 
         return array_values(array_map(
             fn (ChangeSet $set): array => $this->entry($account, $set),
-            array_filter($this->sets->allDrafts(), static fn (ChangeSet $set): bool => isset($there[(string) $set->record()]) && $set->author !== PanelApi::author($account)),
+            array_filter($this->theirs($this->sets->allDrafts()), static fn (ChangeSet $set): bool => isset($there[(string) $set->record()]) && $set->author !== PanelApi::author($account)),
         ));
     }
 

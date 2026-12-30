@@ -168,7 +168,7 @@ final readonly class EditButton
         [$status, $body, $headers] = $answer;
         [$mark, $away] = explode('.', $cookie, 2) + [1 => '0'];
         $session = Sessions::of($this->site)->marked($mark);
-        $account = $session?->stage === Stage::Full ? Accounts::of($this->site)->find($session->accountId) : null;
+        $account = $session?->stage === Stage::Full ? Accounts::of($this->site)->behind($session) : null;
         if ($session === null || $account === null) {
             return [$status, $body, $headers + ['Set-Cookie' => self::cleared()]];
         }

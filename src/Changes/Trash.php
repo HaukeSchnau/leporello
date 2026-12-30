@@ -189,7 +189,7 @@ final readonly class Trash
 
     /**
      * The changes that create the Pages again at their new paths, and the deleted files they show, without what no
-     * longer exists.
+     * longer exists and without deleted files that are somebody else's.
      *
      * @param list<array{?Page, string}> $placed
      * @return array{list<FieldChange>, list<string>} the changes, and the files that stay away
@@ -203,7 +203,7 @@ final readonly class Trash
             }
             foreach (Mentions::in(Pages::json($page)) as $id) {
                 if (Ids::isMedia($id) && !$this->library->holds($id) && !isset($files[$id])) {
-                    $file = $this->history->deletedMedia($id);
+                    $file = $this->site->access?->mayUse($id) === false ? null : $this->history->deletedMedia($id);
                     if ($file === null) {
                         $gone[$id] = true;
                     } else {

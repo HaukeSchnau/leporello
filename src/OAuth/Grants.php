@@ -52,6 +52,7 @@ final readonly class Grants
             'redirectUri' => $redirectUri,
             'challenge' => $challenge,
             'account' => $account->id,
+            'password' => $account->passwordMark,
             'expiresAt' => time() + self::CODE_SECONDS,
         ]));
 
@@ -65,6 +66,11 @@ final readonly class Grants
      * @return Tokens|string the tokens, or why the grant is invalid
      */
     public function exchange(string $code, string $clientId, string $redirectUri, string $verifier): Tokens|string
+    {
+        return $this->locked(fn (): Tokens|string => $this->exchanged($code, $clientId, $redirectUri, $verifier));
+    }
+
+    private function exchanged(string $code, string $clientId, string $redirectUri, string $verifier): Tokens|string
     {
         $record = self::take(self::file($this->codes, $code));
         if ($record === null || !is_int($record['expiresAt'] ?? null) || $record['expiresAt'] <= time()) {
@@ -85,6 +91,10 @@ final readonly class Grants
         if ($account === null || !is_string($name)) {
             return 'The account is gone.';
         }
+        // A consent with the old password may have been on its way as a new one ended them all.
+        if (($record['password'] ?? null) !== $account->passwordMark) {
+            return 'The password changed since the person consented.';
+        }
         [$secret, $token] = AssistantTokens::of($this->site)->create($account, $name, false, time() + self::ACCESS_SECONDS);
 
         return new Tokens($secret, $this->issueRefresh($account->id, $token->id, $clientId), $token->publish);
@@ -97,52 +107,41 @@ final readonly class Grants
      */
     public function refresh(string $refreshToken, string $clientId): Tokens|string
     {
-        $handle = preg_match('/\Alrt_[A-Za-z0-9_-]{43}\z/', $refreshToken) === 1 ? @fopen(self::file($this->refreshes, $refreshToken), 'r+') : false;
-        if ($handle === false) {
+        return $this->locked(fn (): Tokens|string => $this->refreshed($refreshToken, $clientId));
+    }
+
+    private function refreshed(string $refreshToken, string $clientId): Tokens|string
+    {
+        $file = self::file($this->refreshes, $refreshToken);
+        $json = preg_match('/\Alrt_[A-Za-z0-9_-]{43}\z/', $refreshToken) === 1 ? @file_get_contents($file) : false;
+        $record = $json === false ? null : json_decode($json, true);
+        if (!is_array($record) || !is_string($record['account'] ?? null) || !is_string($record['token'] ?? null) || !is_string($record['client'] ?? null) || !is_int($record['expiresAt'] ?? null)) {
             return 'The refresh token is unknown.';
         }
-        if (!flock($handle, LOCK_EX)) {
-            throw new \RuntimeException('Could not lock a refresh token.');
+        if ($clientId !== $record['client']) {
+            return 'The refresh token was issued to another client.';
         }
-        try {
-            // Under the lock, so two requests with one refresh token cannot both rotate it.
-            $record = json_decode((string) stream_get_contents($handle), true);
-            if (!is_array($record) || !is_string($record['account'] ?? null) || !is_string($record['token'] ?? null) || !is_string($record['client'] ?? null) || !is_int($record['expiresAt'] ?? null)) {
-                return 'The refresh token is unknown.';
-            }
-            if ($clientId !== $record['client']) {
-                return 'The refresh token was issued to another client.';
-            }
-            $tokens = AssistantTokens::of($this->site);
-            if (($record['usedAt'] ?? null) !== null) {
-                $tokens->revoke($record['account'], $record['token']);
+        $tokens = AssistantTokens::of($this->site);
+        if (($record['usedAt'] ?? null) !== null) {
+            $tokens->revoke($record['account'], $record['token']);
 
-                return 'The refresh token was used before, so the connection is revoked.';
-            }
-            // Before the token is spent, so enabling the account again lets the connection go on.
-            if (Accounts::of($this->site)->find($record['account']) === null) {
-                return 'The account is disabled.';
-            }
-            if ($record['expiresAt'] <= time()) {
-                return 'The refresh token expired.';
-            }
-            $record['usedAt'] = time();
-            ftruncate($handle, 0);
-            rewind($handle);
-            fwrite($handle, Json::encode($record));
-            fflush($handle);
-
-            $renewed = $tokens->renew($record['account'], $record['token'], time() + self::ACCESS_SECONDS);
-            if ($renewed === null) {
-                return 'The Assistant token was revoked.';
-            }
-            [$secret, $token] = $renewed;
-
-            return new Tokens($secret, $this->issueRefresh($record['account'], $token->id, $record['client']), $token->publish);
-        } finally {
-            flock($handle, LOCK_UN);
-            fclose($handle);
+            return 'The refresh token was used before, so the connection is revoked.';
         }
+        // Before the token is spent, so enabling the account again lets the connection go on.
+        if (Accounts::of($this->site)->find($record['account']) === null) {
+            return 'The account is disabled.';
+        }
+        if ($record['expiresAt'] <= time()) {
+            return 'The refresh token expired.';
+        }
+        $this->files->replace($file, Json::encode(['usedAt' => time()] + $record));
+        $renewed = $tokens->renew($record['account'], $record['token'], time() + self::ACCESS_SECONDS);
+        if ($renewed === null) {
+            return 'The Assistant token was revoked.';
+        }
+        [$secret, $token] = $renewed;
+
+        return new Tokens($secret, $this->issueRefresh($record['account'], $token->id, $record['client']), $token->publish);
     }
 
     /** @return array<string, int> until when a client can still renew each connection, in Unix seconds by the Assistant token's ID */
@@ -162,13 +161,36 @@ final readonly class Grants
     /** Ends whatever the account granted, as a password change does: each connection, and each consent whose code is still on its way. */
     public function endAllOf(string $accountId): void
     {
-        foreach ([...glob("$this->codes/*.json") ?: [], ...glob("$this->refreshes/*.json") ?: []] as $file) {
-            $record = json_decode((string) @file_get_contents($file));
-            if ($record instanceof \stdClass && ($record->account ?? null) === $accountId) {
-                @unlink($file);
+        $this->locked(function () use ($accountId): void {
+            foreach ([...glob("$this->codes/*.json") ?: [], ...glob("$this->refreshes/*.json") ?: []] as $file) {
+                $record = json_decode((string) @file_get_contents($file));
+                if ($record instanceof \stdClass && ($record->account ?? null) === $accountId) {
+                    @unlink($file);
+                }
             }
+            AssistantTokens::of($this->site)->expireConnections($accountId);
+        });
+    }
+
+    /**
+     * One at a time, so that no refresh token is used twice, and no connection being renewed outlives a new password.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    private function locked(\Closure $work): mixed
+    {
+        $lock = fopen("$this->refreshes/.lock", 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            throw new \RuntimeException('Could not lock the OAuth connections.');
         }
-        AssistantTokens::of($this->site)->expireConnections($accountId);
+        try {
+            return $work();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     private function issueRefresh(string $accountId, string $tokenId, string $clientId): string

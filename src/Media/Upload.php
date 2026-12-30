@@ -165,7 +165,8 @@ final class Upload
 
     /**
      * Whether the file holds an opening PHP tag or a PHAR's stub. A tag needs the space after it to open
-     * anything, and without it five bytes would turn up by chance in one large film of a thousand.
+     * anything, and without it five bytes would turn up by chance in one large film of a thousand. The short `<?=` is
+     * three bytes, which every second large film holds, so it passes: nothing runs PHP from `media/`.
      */
     private static function holdsPhp(string $path): bool
     {

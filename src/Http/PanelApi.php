@@ -553,7 +553,8 @@ final readonly class PanelApi
     }
 
     /**
-     * Disables the account and ends every session it has, so its next request finds itself logged out.
+     * Disables the account and ends every session it has, so its next request finds itself logged out, and the preview
+     * links it made.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -570,6 +571,7 @@ final readonly class PanelApi
         }
         if ($entry !== null) {
             Sessions::of($this->site)->endAllOf($id);
+            PreviewLinks::of($this->site)->endOf(self::author($entry->account), static fn (): bool => true);
         }
 
         return $this->entry($entry);
@@ -1080,7 +1082,7 @@ final readonly class PanelApi
         $siteFields = null;
         if ($schema->siteFields() !== null && $pages->pathOf(Page::SITE) !== null) {
             $page = $pages->get(Page::SITE);
-            $draft = $drafts[Page::SITE] ?? null;
+            $draft = $readOnly(Template::SITE) === [] ? $drafts[Page::SITE] ?? null : null;
             // Its preview is the home Page, so that is where to see it online.
             $siteFields = $readOnly(Template::SITE) + ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
                 + ['urls' => (object) $tree->urls('home')] + $translations($page, $draft) + $this->draft($sets, $draft);
@@ -1139,6 +1141,7 @@ final readonly class PanelApi
             ...$this->translations($sets, $account, $id),
             'revert' => $revert === null ? null : $this->revertView($sets, $id, $revert),
             ...$this->beside($account, $id),
+            ...$this->closed($sets, $account, $id),
         ];
         $path = $pages->pathOf($id);
         if ($path !== null) {
@@ -1153,6 +1156,25 @@ final readonly class PanelApi
         }
 
         return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson())] + $editing + ['created' => true]);
+    }
+
+    /**
+     * The files the editor's draft of the Page shows whose texts are not theirs, since somebody else's Page has them
+     * too. What the draft says about one goes no further, and the panel shows it to them once more.
+     *
+     * @return array{closed?: list<string>}
+     */
+    private function closed(EditingChangeSets $sets, Account $account, string $page): array
+    {
+        $access = $this->site->access;
+        if ($access === null || $access->isWhole()) {
+            return [];
+        }
+        $shown = $sets->preview(self::author($account), $page);
+        $files = $shown === null ? [] : array_map(strval(...), array_keys(Uses::inPage($shown)));
+        $closed = array_values(array_filter($files, static fn (string $file): bool => $access->mayChange($file) === false));
+
+        return $closed === [] ? [] : ['closed' => $closed];
     }
 
     /**
@@ -1316,11 +1338,8 @@ final readonly class PanelApi
         $media = [];
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
-            $isTheirs = $access?->mayChange($id) !== false;
-            // A photo of an entry stays in it, also when a Page of somebody else's shows it by now.
-            $isShown = $isTheirs || $access->mayUse($id) || array_filter($uses[$id] ?? [], static fn (array $use): bool => $access->mayChange($use['page']) === true) !== [];
-            if ($file !== null && $isShown) {
-                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []) + ($isTheirs ? [] : ['readOnly' => true]);
+            if ($file !== null) {
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + ($access?->mayChange($id) === false ? ['readOnly' => true] : $this->draft($sets, $drafts[$id] ?? null)) + (isset($described[$id]) ? ['described' => true] : []);
             }
         }
 
@@ -1421,8 +1440,14 @@ final readonly class PanelApi
     {
         $on = array_flip(array_column($uses, 'page'));
         $list = isset($on[Page::SITE]) ? [['page' => Page::SITE, 'path' => Template::SITE, 'title' => $this->site->schema()->siteFields()?->label]] : [];
+        unset($on[Page::SITE]);
         foreach ($pages as $path => $page) {
+            if ($on === []) {
+                // Asked for each of thousands of files.
+                break;
+            }
             if (isset($on[$page->id])) {
+                unset($on[$page->id]);
                 $title = $page->field('title');
                 $list[] = ['page' => $page->id, 'path' => (string) $path, 'title' => is_string($title) ? $title : null];
             }
@@ -2682,7 +2707,7 @@ final readonly class PanelApi
     {
         $id = $request->cookie(self::COOKIE);
         $session = Sessions::of($this->site)->find($id);
-        $account = $session === null ? null : Accounts::of($this->site)->find($session->accountId);
+        $account = $session === null ? null : Accounts::of($this->site)->behind($session);
 
         return $session === null || $account === null ? null : [$account, $session, $id];
     }

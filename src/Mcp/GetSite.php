@@ -196,7 +196,7 @@ final readonly class GetSite implements Tool
                 continue;
             }
             $version = $file?->file();
-            if ($file === null || $version === null || $this->site->access?->mayUse($id) === false) {
+            if ($file === null || $version === null) {
                 continue;
             }
             $text = static fn (string $field): ?string => is_string($file->field($field)) ? $file->field($field) : null;
@@ -248,7 +248,7 @@ final readonly class GetSite implements Tool
             } catch (ContentError) {
                 continue;
             }
-            if (in_array($set->status, self::OPEN, true) && in_array($set->author, $authors, true)) {
+            if (in_array($set->status, self::OPEN, true) && in_array($set->author, $authors, true) && $this->site->access?->covers($set->changes) !== false) {
                 $open[] = ['id' => $set->id, 'status' => $set->status, 'note' => $set->note(), 'createdAt' => $set->createdAt(), 'reviewUrl' => "$origin/panel/vorschlaege/$set->id"];
             }
         }

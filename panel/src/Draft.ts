@@ -96,7 +96,7 @@ export interface Request {
 export const key = (field: string, lang?: string): string => (lang === undefined ? field : `${lang}:${field}`)
 
 /** The key of a change on another record: a media file's, which no Field name starts like. */
-export const otherKey = (page: string, field: string): string => `${page}/${field}`
+export const otherKey = (page: string, field: string, lang?: string): string => `${page}/${key(field, lang)}`
 
 const isOther = (key: string) => key.startsWith("md_")
 
@@ -110,14 +110,14 @@ export const shows = (value: unknown, file: string): boolean =>
 const target = (key: string): { readonly page?: string; readonly field: string; readonly lang?: string } => {
   if (isOther(key)) {
     const slash = key.indexOf("/")
-    return { page: key.slice(0, slash), field: key.slice(slash + 1) }
+    return { page: key.slice(0, slash), ...target(key.slice(slash + 1)) }
   }
   const colon = key.indexOf(":")
   return colon === -1 ? { field: key } : { field: key.slice(colon + 1), lang: key.slice(0, colon) }
 }
 
 export const keyOf = (change: { readonly page?: string | undefined; readonly field: string; readonly lang?: string | undefined }) =>
-  change.page === undefined ? key(change.field, change.lang) : otherKey(change.page, change.field)
+  change.page === undefined ? key(change.field, change.lang) : otherKey(change.page, change.field, change.lang)
 
 /** The sections Field a source-language change reaches into, if any. */
 const stackOf = (draft: Draft, change: { readonly field: string; readonly lang?: string | undefined }) =>
@@ -383,6 +383,19 @@ export const unsaved = (draft: Draft): Unsaved => {
   const keys = Object.keys(values)
   return { before: Object.fromEntries(keys.map((key) => [key, draft.before[key]])), saved: Object.fromEntries(keys.filter((key) => key in draft.saved).map((key) => [key, draft.saved[key]])), values }
 }
+
+export const filesIn = (text: string): ReadonlySet<string> => new Set(text.match(/md_[0-9A-HJKMNP-TV-Z]{26}/g))
+
+/** The files that only edits the server doesn't hold yet put into the draft. */
+export const unsavedFiles = (draft: Draft): ReadonlySet<string> => {
+  const { before, saved, values } = unsaved(draft)
+  // By the values alone: the key of a photo's description names the photo, too.
+  const held = filesIn(JSON.stringify(Object.values({ ...before, ...saved })))
+  return new Set([...filesIn(JSON.stringify(Object.values(values)))].filter((file) => !held.has(file)))
+}
+
+/** The keys at which the draft says something about a file that the server doesn't hold yet. */
+export const unsavedOnFiles = (draft: Draft): ReadonlyArray<string> => Object.keys(unsaved(draft).values).filter(isFileField)
 
 /** The value of a Translation, stored as `{value, source}`, or null when there is none. */
 export const translatedValue = (stored: unknown): unknown => (Predicate.hasProperty(stored, "value") ? stored.value : null)

@@ -607,6 +607,66 @@ test.describe("when the session ends in the middle of an upload", () => {
   })
 })
 
+test("after a session that someone ended, the next login names a photo whose place on its Page is lost, and a new version that never got there", async ({ page, site }) => {
+  const photos = await four(site)
+  await logIn(page, site)
+  await withGallery(page, site)
+  const over = { status: 401, json: { error: "Bitte melde dich an." } }
+  // The first photo gets there, the draft that puts it on the Page doesn't, and the second photo meets the end of the session.
+  await page.route("**/panel/api/media", (route) => (route.request().headers()["x-leporello-file-name"] === "Zwei.jpg" ? route.fulfill(over) : route.fallback()))
+  await page.route("**/panel/api/pages/*/change-set", (route) => (route.request().method() === "PUT" ? undefined : route.fallback()))
+  const { arrive } = await holdBack(page)
+  await open(page, "Brotbackkurs")
+  await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hochladen").setInputFiles(photos.slice(0, 2))
+  arrive("Eins.jpg")
+  // The list has it, and only the browser knows.
+  await page.waitForFunction(() => Object.entries(localStorage).some(([key, value]) => key.startsWith("leporello.unsaved.") && String(value).includes('"md_')))
+  arrive("Zwei.jpg")
+  await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+  await page.context().clearCookies()
+  await page.unrouteAll()
+
+  await logIn(page, site)
+  const left = page.getByRole("status").filter({ hasText: "Beim letzten Mal" })
+  await expect(left).toContainText("1 Datei ist hochgeladen, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“.")
+  await left.getByRole("button", { name: "Meldung schließen" }).press("Enter")
+
+  await page.goto(`${site.url}/panel/#/medien/${FIXTURE_MEDIA[0]}`)
+  await page.route("**/panel/api/media/*/file", (route) => route.fulfill(over))
+  await page.getByLabel(/Neue Fassung/).setInputFiles(await site.photo("Neu.jpg", 1200, 800))
+  await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+  await page.context().clearCookies()
+  await page.unrouteAll()
+
+  await logIn(page, site)
+  await expect(left).toContainText("war 1 Datei noch nicht hochgeladen: „Neu.jpg“.")
+})
+
+test("after a session that someone ended, nothing is said of a photo that is safe on its Page, whatever else was not saved there", async ({ page, site }) => {
+  const photos = await four(site)
+  await logIn(page, site)
+  await withGallery(page, site)
+  await page.route("**/panel/api/media", (route) => (route.request().headers()["x-leporello-file-name"] === "Zwei.jpg" ? route.fulfill({ status: 401, json: { error: "Bitte melde dich an." } }) : route.fallback()))
+  const { arrive } = await holdBack(page)
+  await open(page, "Brotbackkurs")
+  const saved = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/change-set") && (response.request().postData() ?? "").includes('"md_'))
+  await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hochladen").setInputFiles(photos.slice(0, 2))
+  arrive("Eins.jpg")
+  expect((await saved).status()).toBe(200)
+  await page.route("**/panel/api/pages/*/change-set", (route) => (route.request().method() === "PUT" ? undefined : route.fallback()))
+  await formular(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Nur im Browser")
+  await page.waitForFunction(() => Object.entries(localStorage).some(([key, value]) => key.startsWith("leporello.unsaved.") && String(value).includes("Nur im Browser")))
+  arrive("Zwei.jpg")
+  await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+  await page.context().clearCookies()
+  await page.unrouteAll()
+
+  await logIn(page, site)
+  const left = page.getByRole("status").filter({ hasText: "Beim letzten Mal" })
+  await expect(left).toContainText("war 1 Datei noch nicht hochgeladen: „Zwei.jpg“.")
+  await expect(left).not.toContainText("Eins.jpg")
+})
+
 test("files dropped on the library go up, and a picture dragged out of it does not", async ({ page, site }) => {
   await logIn(page, site)
   await toLibrary(page)
