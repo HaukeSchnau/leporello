@@ -399,11 +399,14 @@ final class Site
             array_push($problems, ...self::nameProblems($path, 'colour', [$name]));
             preg_match_all('~var\(\s*--([^\s,)]*)~', $value, $used);
             $unknown = array_filter($used[1], fn (string $other): bool => preg_match(Colour::HEX, $this->colours[$other] ?? '') !== 1);
+            $others = array_filter(Design::colourLiterals('background', $value), static fn (string $colour): bool => !str_starts_with($colour, '#'));
             $message = match (true) {
                 in_array("--$name", Design::ROLES, true) => "is the name of the Tones' role --$name; choose another name",
                 preg_match(Colour::HEX, $value) === 1 => null,
-                preg_match('~\A(?:repeating-)?(?:linear|radial|conic)-gradient(\((?:[^(){};]++|(?1))*\))\z~', $value) !== 1 => "must be a colour as #rrggbb or a gradient, as in linear-gradient(90deg, #1e3a4c, #b46029), got $value",
+                preg_match('~\A(?!.*\burl\()(?:repeating-)?(?:linear|radial|conic)-gradient(\((?:[^(){};]++|(?1))*\))\z~is', $value) !== 1 => "must be a colour as #rrggbb or a gradient, as in linear-gradient(90deg, #1e3a4c, #b46029), got $value",
                 $unknown !== [] => 'uses ' . implode(' and ', array_map(static fn (string $other): string => "var(--$other)", $unknown)) . ', which is not a colour as #rrggbb in colours()',
+                // The contrast check reads only these.
+                $others !== [] => 'names ' . implode(' and ', $others) . ' in a gradient; write each colour as #rrggbb, or as #rrggbbaa where something shines through',
                 default => null,
             };
             if ($message !== null) {

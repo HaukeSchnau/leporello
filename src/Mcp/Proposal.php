@@ -19,10 +19,10 @@ use Leporello\Schema\Items;
 use Leporello\Schema\RichText;
 use Leporello\Schema\Sections;
 use Leporello\Schema\SchemaError;
+use Leporello\Schema\SectionType;
 use Leporello\Schema\Select;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
-use Leporello\Schema\When;
 
 /**
  * The Field changes that the operations of one `propose_change` call ask for, read against the live
@@ -210,20 +210,104 @@ final class Proposal
         return $this->changes;
     }
 
-    /** Records each value for a Field that is hidden once the Proposal applies: a person would accept what no visitor sees. */
+    /**
+     * Records each value for a Field that is hidden once the Proposal applies, in a list, a new Section or a new Page too:
+     * a person would accept what no visitor sees. One that lay there before may stay, since a list is set whole.
+     */
     private function refuseHidden(): void
     {
+        $problems = [];
         foreach ($this->changes as $k => $change) {
-            $page = $this->read[$change->page] ?? null;
+            $created = $change->field === '$page' && $change->after instanceof \stdClass;
+            $page = $created ? Page::fromDecoded($change->after, "changes[{$this->origins[$k][0]}]") : $this->read[$change->page] ?? null;
             $template = $page === null ? null : $this->schema->template($page->template);
-            if ($page === null || $template === null || $change->after === null || str_contains($change->field, '$')) {
+            if ($page === null || $template === null || $change->after === null) {
                 continue;
             }
-            [$field, , $hidden] = $this->walk($template, $this->applied($page), $change->field);
-            if ($hidden) {
-                $this->problem("changes[{$this->origins[$k][0]}].field", self::HIDDEN, $field);
+            $found = [];
+            if ($created) {
+                // What a Field starts with is the Schema's word, not the Assistant's.
+                $found[] = [null, $this->hiddenAmong($template, (object) $page->fields(), (object) $template->defaults($this->now), '')];
+                foreach ($page->translations() as $lang => $byPath) {
+                    foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $path => $translation) {
+                        $path = (string) $path;
+                        [$field, , $hidden] = $path === UrlTree::SLUG ? [null, null, false] : $this->walk($template, $page, $path);
+                        $found[] = [$lang, $hidden ? [$path] : $this->hiddenIn($field, self::inTranslation($translation), null, $path)];
+                    }
+                }
+            } elseif (preg_match('~\A[^/]+/se_[^/]+\z~', $change->field) === 1) {
+                $found[] = [null, $this->hiddenIn($template->field(explode('/', $change->field)[0]), [$change->after], null, explode('/', $change->field)[0])];
+            } elseif (!str_contains($change->field, '$')) {
+                [$field, , $hidden] = $this->walk($template, $this->applied($page), $change->field);
+                if ($hidden) {
+                    $this->problem("changes[{$this->origins[$k][0]}].field", self::HIDDEN, $field);
+                    continue;
+                }
+                [$after, $before] = $change->translates($this->source) ? [self::inTranslation($change->after), self::inTranslation($change->before)] : [$change->after, $change->before];
+                $found[] = [$change->lang, $this->hiddenIn($field, $after, $before, $change->field)];
+            }
+            foreach ($found as [$lang, $paths]) {
+                foreach ($paths as $path) {
+                    $problems[] = ['page' => $change->page, 'field' => $path, 'message' => self::HIDDEN] + ($lang === null ? [] : ['lang' => $lang]);
+                }
             }
         }
+        $this->locate($problems);
+    }
+
+    private static function inTranslation(mixed $translation): mixed
+    {
+        return $translation instanceof \stdClass ? $translation->value ?? null : null;
+    }
+
+    /**
+     * The paths of what the items or Sections in $after hold for a hidden Field, and did not hold in $before.
+     *
+     * @return list<string>
+     */
+    private function hiddenIn(?Field $field, mixed $after, mixed $before, string $path): array
+    {
+        if (!$field instanceof Items && !$field instanceof Sections) {
+            return [];
+        }
+        $had = [];
+        foreach (is_array($before) ? $before : [] as $item) {
+            if ($item instanceof \stdClass && is_string($item->id ?? null)) {
+                $had[$item->id] = $item->fields ?? null;
+            }
+        }
+        $found = [];
+        foreach (is_array($after) ? $after : [] as $item) {
+            if (!$item instanceof \stdClass || !is_string($item->id ?? null) || !($item->fields ?? null) instanceof \stdClass) {
+                continue;
+            }
+            $type = is_string($item->type ?? null) ? $item->type : '';
+            $owner = $field instanceof Items ? $field : ($this->schema->hasSectionType($type) ? $this->schema->sectionType($type) : null);
+            array_push($found, ...($owner === null ? [] : $this->hiddenAmong($owner, $item->fields, $had[$item->id] ?? null, "$path/$item->id/")));
+        }
+
+        return $found;
+    }
+
+    /**
+     * The same for the Fields of one Page, Section or list item.
+     *
+     * @return list<string>
+     */
+    private function hiddenAmong(Template|SectionType|Items $owner, \stdClass $after, mixed $before, string $at): array
+    {
+        $hidden = $owner->hidden($after);
+        $found = [];
+        foreach (get_object_vars($after) as $name => $value) {
+            $name = (string) $name;
+            $had = $before instanceof \stdClass ? $before->{$name} ?? null : null;
+            if ($value === null || Json::equal($value, $had)) {
+                continue;
+            }
+            array_push($found, ...(isset($hidden[$name]) ? ["$at$name"] : $this->hiddenIn($owner->field($name), $value, $had, "$at$name")));
+        }
+
+        return $found;
     }
 
     /**
@@ -351,7 +435,7 @@ final class Proposal
             // From before each language had its own list, its items may have Translations, which it replaces.
             $byPath = $page->translations()[$lang] ?? null;
             foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $below => $translation) {
-                if (str_starts_with((string) $below, "$path/")) {
+                if ($value !== null && str_starts_with((string) $below, "$path/")) {
                     $this->change($i, new FieldChange($page->id, (string) $below, $lang, $translation, null), $label, $locate);
                 }
             }
@@ -559,12 +643,6 @@ final class Proposal
                 $stored->{$name} = self::stored($field($name), array_key_exists($name, $given) ? $given[$name] : $defaults[$name] ?? null);
             } catch (ContentError $e) {
                 $this->problem("changes[$i].fields.$name", $e->getMessage(), $field($name));
-                $sound = false;
-            }
-        }
-        foreach (array_keys(When::hidden(array_column(array_filter($dump, is_array(...)), null, 'name'), $stored)) as $name) {
-            if (($given[$name] ?? null) !== null) {
-                $this->problem("changes[$i].fields.$name", self::HIDDEN, $field((string) $name));
                 $sound = false;
             }
         }

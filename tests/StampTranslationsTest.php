@@ -52,6 +52,7 @@ final class StampTranslationsTest extends TestCase
         $this->translate(self::FILE, [
             'title' => $stale,
             'untertitel' => ['value' => 'Since 1987'],
+            'inhalt/se_01JFQA0HER0000000000000000/titel' => ['value' => null],
             'inhalt/se_01JFQA0ZTS0000000000000000/zeiten/it_01JFQA0Z2T0000000000000000/zeit' => ['value' => 'closed'],
         ]);
         $before = $this->read(self::FILE);
@@ -60,6 +61,7 @@ final class StampTranslationsTest extends TestCase
 
         self::assertSame(['stamped' => [], 'left' => [
             ['file' => self::FILE, 'lang' => 'en', 'field' => 'untertitel', 'message' => 'is not a Field of the Template abschnitte'],
+            ['file' => self::FILE, 'lang' => 'en', 'field' => 'inhalt/se_01JFQA0HER0000000000000000/titel', 'message' => 'value is empty; remove the Translation instead'],
             ['file' => self::FILE, 'lang' => 'en', 'field' => 'inhalt/se_01JFQA0ZTS0000000000000000/zeiten/it_01JFQA0Z2T0000000000000000/zeit', 'message' => 'translates nothing: the text in the source language is empty'],
         ]], self::decode($stdout));
         self::assertSame(1, $exitCode);

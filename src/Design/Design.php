@@ -250,7 +250,8 @@ final readonly class Design
     /**
      * The rules that set both a text colour and a background from the Site's named colours and fail WCAG AA with
      * them. Everything else about a pair is out of sight here: one of its halves in another rule or inherited, a
-     * Tone's role beside a named colour, a picture, transparency, and how large the text is.
+     * Tone's role beside a named colour, a picture, transparency, a gradient that a size keeps to a part of the box, such as
+     * a line under the text, and how large the text is.
      *
      * @param array<string> $colours by name
      * @return list<array{int, string, string}> the line, the message and the fix
@@ -258,21 +259,26 @@ final readonly class Design
     private static function unreadable(Stylesheet $css, array $colours): array
     {
         $pairs = [];
+        $sized = [];
         foreach ($css->declarations as $declaration) {
-            $side = ['color' => 'text', 'background' => 'behind', 'background-color' => 'behind'][$declaration['property']] ?? null;
+            if ($declaration['property'] === 'background-size') {
+                $sized[$declaration['block']] = true;
+            }
+            $side = ['color' => 'text', 'background' => 'behind', 'background-color' => 'behind', 'background-image' => 'behind'][$declaration['property']] ?? null;
             if ($side !== null) {
                 // The last declaration in a rule wins, so one that names no colour of the Site takes the place of one that does.
-                preg_match('~\Avar\(\s*--([\w-]+)\s*\)(?:\s*!important)?\z~', $declaration['value'], $named);
+                // Beside it, a background may say how it repeats and where it starts, but no size, which follows a slash.
+                preg_match('~\A[\w\s.%-]*?\bvar\(\s*--([\w-]+)\s*\)[\w\s.%!-]*\z~', $declaration['value'], $named);
                 $pairs[$declaration['block']][$side] = [$named[1] ?? '', $declaration['line']];
             }
         }
         $problems = [];
-        foreach ($pairs as $pair) {
+        foreach ($pairs as $block => $pair) {
             [$text] = $pair['text'] ?? [''];
             [$behind, $line] = $pair['behind'] ?? ['', 0];
             $textColours = self::stops($colours[$text] ?? '', $colours);
             $stops = self::stops($colours[$behind] ?? '', $colours);
-            $failure = count($textColours) === 1 && $stops !== [] ? Contrast::textFailure($textColours[0], $stops) : null;
+            $failure = count($textColours) === 1 && $stops !== [] && !(isset($sized[$block]) && count($stops) > 1) ? Contrast::textFailure($textColours[0], $stops) : null;
             if ($failure !== null) {
                 $problems[] = [$line, "text in var(--$text) on var(--$behind): --$behind {$failure['message']}", $failure['fix']];
             }
@@ -394,7 +400,7 @@ final readonly class Design
     }
 
     /** @return list<string> each colour written as a literal in a declaration's value */
-    private static function colourLiterals(string $property, string $value): array
+    public static function colourLiterals(string $property, string $value): array
     {
         $value = (string) preg_replace('~"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|\burl\([^)]*\)~i', '""', $value);
         preg_match_all('~(?<![\w-])(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)?)~i', $value, $found);
