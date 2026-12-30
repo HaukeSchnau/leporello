@@ -389,8 +389,9 @@ export const filesIn = (text: string): ReadonlySet<string> => new Set(text.match
 /** The files that only edits the server doesn't hold yet put into the draft. */
 export const unsavedFiles = (draft: Draft): ReadonlySet<string> => {
   const { before, saved, values } = unsaved(draft)
-  const held = filesIn(JSON.stringify({ ...before, ...saved }))
-  return new Set([...filesIn(JSON.stringify(values))].filter((file) => !held.has(file)))
+  // By the values alone: the key of a photo's description names the photo, too.
+  const held = filesIn(JSON.stringify(Object.values({ ...before, ...saved })))
+  return new Set([...filesIn(JSON.stringify(Object.values(values)))].filter((file) => !held.has(file)))
 }
 
 /** The keys at which the draft says something about a file that the server doesn't hold yet. */

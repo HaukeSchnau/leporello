@@ -50,6 +50,7 @@ final class FileRightsTest extends TestCase
         'arriving, sent by a colleague' => ['arrivingFromAColleague', self::NOTHING, 'arriving'],
         'arriving, and in the colleague\'s draft of an entry' => ['arrivingForAnEntry', self::NOTHING, 'arriving'],
         'deleted by her' => ['deletedByHer', self::HERS, 'trash'],
+        'deleted by her together with an entry that is erased' => ['deletedByHerWithAnErasedEntry', self::HERS, 'trash'],
         'deleted by a colleague together with an entry' => ['deletedWithAnEntry', self::HERS, 'trash'],
         'deleted by a colleague with the same press as an entry it was not on' => ['deletedBesideAnEntry', self::NOTHING, 'trash'],
         'deleted by a colleague, last on an entry' => ['deletedFromAnEntry', self::NOTHING, 'trash'],
@@ -277,6 +278,14 @@ final class FileRightsTest extends TestCase
         $this->deleted('areas');
     }
 
+    private function deletedByHerWithAnErasedEntry(): void
+    {
+        $this->made('areas');
+        $this->publishes('areas', self::ENTRY, ['foto' => $this->file]);
+        $this->deletedWith(self::ENTRY, 'zweite', 'areas');
+        $this->erases(self::ENTRY, '$page');
+    }
+
     private function deletedWithAnEntry(): void
     {
         $this->made('editor');
@@ -296,9 +305,10 @@ final class FileRightsTest extends TestCase
         $this->deletedWith(self::SECRET, 'geheim');
     }
 
-    private function deletedWith(string $record, string $path): void
+    /** @param 'admin'|'editor'|'areas' $role */
+    private function deletedWith(string $record, string $path, string $role = 'editor'): void
     {
-        $this->being('editor', function () use ($record, $path): void {
+        $this->being($role, function () use ($record, $path): void {
             $page = self::body($this->api('GET', "pages/$record"))['page'];
             $gone = $this->api('PUT', "pages/$record/change-set", ['rev' => 0, 'changes' => [
                 ['field' => '$page', 'before' => $page, 'after' => null],

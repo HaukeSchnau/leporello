@@ -1845,7 +1845,7 @@ export const make = (options: {
         unauthorized(result.failure)
         return null
       case "Api.Refused":
-        if (result.failure.status === 403) await open(target.page)
+        if (result.failure.status === 403 && here()) await open(target.page)
         return result.failure.message
       case "Api.Invalid":
         return `Das ließ sich nicht planen: ${listed(current(), result.failure.problems)}`
