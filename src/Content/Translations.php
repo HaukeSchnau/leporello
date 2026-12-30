@@ -48,6 +48,9 @@ final class Translations
     /** Why a Translation gets no source: its source text is empty. */
     public const string NOTHING = 'translates nothing: the text in the source language is empty';
 
+    /** What is wrong with a Translation that says nothing. */
+    public const string EMPTY = 'value is empty; remove the Translation instead';
+
     /** The hash a Translation records of its source value: SHA-256 of its canonical JSON, cut to 16 hex characters. */
     public static function source(mixed $value): string
     {
@@ -326,7 +329,7 @@ final class Translations
             $problems[] = 'source must be 16 lowercase hex characters, got ' . self::show($translation->source);
         }
         if ($translation->value === null) {
-            $problems[] = 'value is empty; remove the Translation instead';
+            $problems[] = self::EMPTY;
         }
 
         return $problems;

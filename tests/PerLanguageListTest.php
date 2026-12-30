@@ -113,6 +113,7 @@ final class PerLanguageListTest extends TestCase
 
         // The whole list takes their place, in one Change set, as the panel and an Assistant's Proposal do it.
         $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig seit 1987');
+        self::assertStringContainsString('change nothing', $this->toolError('propose_change', ['note' => 'Keine', 'changes' => [['op' => 'set', 'page' => 'backstube', 'field' => self::LIST, 'lang' => 'en', 'value' => null]]]), 'No list of its own takes no place.');
         $result = $this->tool('propose_change', ['note' => 'Englische Zeiten', 'changes' => [['op' => 'set', 'page' => 'backstube', 'field' => self::LIST, 'lang' => 'en', 'value' => $this->english()]]]);
         $id = self::str($result['id']);
         $file = "$this->site/content/.changes/pending/$id.json";

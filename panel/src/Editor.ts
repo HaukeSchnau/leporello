@@ -379,6 +379,10 @@ const isHidden = (open: Editing, path: string): boolean => {
   return translation !== undefined && field !== undefined && Dump.isHidden([{ ...field, name: FieldPath.VALUE }], translation.inner, withinTranslation(open, translation.key))
 }
 
+/** Whether a Field shows by what the draft changes: as the server has the record, another one hides it. */
+const isRevealed = (open: Editing, path: string) =>
+  !isHidden(open, path) && Dump.isHidden(open.fields, path, { ...within(open), values: { ...open.content, ...open.draft.before, ...open.draft.saved } })
+
 /** Whether another Field's value hides the one at a path, so that nothing shows it, asks for it or checks it. */
 export const hiddenAtom = Atom.family((path: string) =>
   Atom.make((get) => {
@@ -699,12 +703,22 @@ const obstaclesIn = (open: Editing, key: string): ReadonlyArray<Obstacle> => {
 
 export const hasProblemsAtom = Atom.make((get) => get(obstaclesAtom).length > 0)
 
+/** Whether the server refused a Translation of a Field, or of one inside it, that nobody has touched: what made it show waits until it is put right. */
+const showsRefused = (open: Editing, field: string) =>
+  Object.keys(open.refused).some((path) => {
+    const translation = FieldPath.translation(path)
+    if (translation === undefined || (translation.field !== field && !translation.field.startsWith(`${field}/`))) return false
+    const value = open.draft.values[translation.key]
+    return Draft.equal(value, Draft.onServer(open.draft, translation.key)) && isRefusedIn(open, path, translatedValue(value), translation.inner)
+  })
+
 /**
  * Whether a value may go to the server: it is valid, and so is every Field it makes show, since the server refuses
  * "Anderer Ort" while the place it asks for then is missing. A new Page is saved with what it has.
  */
 const isSendable = (open: Editing, field: string, value: unknown): boolean =>
-  isValid(open, field, value) && (open.created || open.fields.every((sub) => (sub.when?.field !== field && (sub.type !== "date" || sub.after !== field)) || isSendable(open, sub.name, open.draft.values[sub.name] ?? null)))
+  isValid(open, field, value) &&
+  (open.created || (!showsRefused(open, field) && open.fields.every((sub) => (sub.when?.field !== field && (sub.type !== "date" || sub.after !== field)) || isSendable(open, sub.name, open.draft.values[sub.name] ?? null))))
 
 /** Whether a new Section has all its Fields need, so the page shows it after the next save. */
 export const isComplete = (open: Editing, field: string, section: unknown): boolean => isValid(open, field, [section])
@@ -786,7 +800,8 @@ const listed = (open: Editing | undefined, problems: ReadonlyArray<Api.Problem>)
 }
 
 /**
- * The server's problems at the keys the draft holds, each with the value the autosave sent there. A
+ * The server's problems at the keys the draft holds, each with the value the autosave sent there, or the one the
+ * server has where a change only makes the Field show: it may lack something, or its Translation be wrong. A
  * refused delete is not one: the Page stays, so the Editor takes the delete back instead.
  */
 const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray<Api.Problem>) =>
@@ -795,18 +810,21 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
       const key =
         problem.page !== undefined ? Draft.otherKey(problem.page, problem.field) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
       if (FieldPath.translation(key) !== undefined) {
-        const sent = request.changes.find((change) => change.lang === problem.lang && (change.field === problem.field || problem.field.startsWith(`${change.field}/`)))
-        if (sent === undefined) return []
-        const at = FieldPath.inside(Draft.keyOf(sent), sent.field, problem.field)
-        const value = FieldPath.read(translatedValue(sent.after), FieldPath.translation(at)?.inner ?? FieldPath.VALUE)
+        const holds = (one: { readonly lang?: string | undefined; readonly field: string }) => one.lang === problem.lang && (one.field === problem.field || problem.field.startsWith(`${one.field}/`))
+        const sent = request.changes.find(holds)
+        const untouched = Object.keys(open.draft.before).flatMap((held) => FieldPath.translation(held) ?? []).find((one) => holds(one) && Draft.onServer(open.draft, one.key) !== null && isRevealed(open, one.field))
+        const translation = sent === undefined ? untouched : { key: Draft.keyOf(sent), field: sent.field }
+        if (translation === undefined) return []
+        const at = FieldPath.inside(translation.key, translation.field, problem.field)
+        const value = FieldPath.read(translatedValue(sent === undefined ? Draft.onServer(open.draft, translation.key) : sent.after), FieldPath.translation(at)?.inner ?? FieldPath.VALUE)
         return [[at, { value, message: wordsFor(open, problem), problem }]]
       }
       const path = problem.lang === undefined && problem.page === undefined ? problem.field : key
       const sent = request.changes.find((change) => Draft.keyOf(change) === key)
       // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
       const stack = key in open.draft.stacks
-      if ((sent === undefined && !stack) || key === "$page" || !(key in open.draft.before)) return []
-      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: wordsFor(open, problem), problem }]]
+      if ((sent === undefined && !stack && !isRevealed(open, key)) || key === "$page" || !(key in open.draft.before)) return []
+      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent === undefined ? Draft.onServer(open.draft, key) : sent.after, path), message: wordsFor(open, problem), problem }]]
     }),
   )
 

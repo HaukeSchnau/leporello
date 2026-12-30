@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { readdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Locator, Page } from "@playwright/test"
@@ -36,6 +37,14 @@ const publish = async (page: Page) => {
 }
 
 const fieldsOf = async (site: Site, path: string): Promise<Record<string, unknown>> => JSON.parse(await site.read(`content/${path}/page.json`)).fields
+
+/** What the server holds of the person's draft of the Brotbackkurs, by Field. */
+const draftOf = async (site: Site): Promise<Record<string, unknown>> => {
+  const folder = "content/.changes/pending"
+  const files = await readdir(join(site.root, folder)).catch(() => [])
+  const sets = await Promise.all(files.map(async (file) => JSON.parse(await site.read(`${folder}/${file}`))))
+  return Object.fromEntries(sets.flatMap(({ changes }) => changes.filter((change: { page: string }) => change.page === KURS).map((change: { field: string; after: unknown }) => [change.field, change.after])))
+}
 
 /** Adds Fields to the Brotbackkurs's Template or the hero, and other changes to the Schema, as a new release brings them. */
 const release = async (site: Site, changes: ReadonlyArray<readonly [string, string]>) => {
@@ -323,6 +332,76 @@ for (const width of [1440, 390]) {
 
       await expect(day).toHaveValue("")
       await expect(time).toHaveValue("")
+    })
+
+    test("a photo that a choice asks for holds back that choice alone, and says so at the photo", async ({ page, site }) => {
+      await release(site, [onKurs("Select::make('ort', 'Ort')->options(backstube: 'Backstube', anderer: 'Anderer Ort'), Image::make('lageplan', 'Lageplan')->required()->when('ort', 'anderer')")])
+      await logIn(page, site)
+      await open(page, "Brotbackkurs")
+      await formular(page).getByLabel("Ort", { exact: true }).selectOption("Anderer Ort")
+      await expect(status(page)).toContainText("Noch nicht alles gespeichert")
+      await formular(page).getByLabel(/^Titel/).fill("Brotbackkurs am See")
+      await expect.poll(() => draftOf(site)).toEqual({ title: "Brotbackkurs am See" })
+
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      const missing = page.getByRole("button", { name: "„Lageplan“ fehlt noch" })
+      await expect(missing).toBeVisible()
+      const plan = formular(page).getByRole("group", { name: "Lageplan (Pflichtfeld)" })
+      await expect(plan).toContainText("Bitte füll dieses Feld aus.")
+      await shot(page, "foto-fehlt", width)
+      expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ title: "Brotbackkurs" })
+
+      await plan.getByLabel(/hochladen/).setInputFiles(await site.photo("plan.jpg", 400, 300))
+      await expect(missing).toHaveCount(0)
+      await saved(page)
+      await publish(page)
+      expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ title: "Brotbackkurs am See", ort: "anderer", lageplan: expect.stringMatching(/^md_/) })
+    })
+
+    test("a Translation that breaks a rule and shows again holds back what made it show, and says so where it is", async ({ page, site }) => {
+      const SHORT = "Text::make('zusatz', 'Zusatz')->maxLength(5)->when('ort', 'anderer')"
+      const HERO_TITLE = "Text::make('titel', 'Überschrift')->required()->maxLength(70),"
+      const ORT = "Select::make('ort', 'Ort')->options(backstube: 'Backstube', anderer: 'Anderer Ort')"
+      await release(site, [onKurs(`${ORT}, ${SHORT}`), [HERO_TITLE, `${HERO_TITLE} ${ORT}, ${SHORT},`]])
+      const tooLong = { value: "Much too long", source: "0000000000000000" }
+      const kurs = JSON.parse(await site.read("content/termine/brotbackkurs/page.json"))
+      await site.write("content/termine/brotbackkurs/page.json", JSON.stringify({ ...kurs, fields: { ...kurs.fields, ort: "backstube", zusatz: "Saal" }, translations: { en: { zusatz: tooLong } } }))
+      const backstube = JSON.parse(await site.read("content/backstube/page.json"))
+      Object.assign(backstube.fields.inhalt[0].fields, { ort: "backstube", zusatz: "Saal" })
+      await site.write("content/backstube/page.json", JSON.stringify({ ...backstube, translations: { en: { [`inhalt/${HERO}/zusatz`]: tooLong } } }))
+      expect(await site.check()).toEqual([])
+      await logIn(page, site)
+
+      await open(page, "Brotbackkurs")
+      await formular(page).getByLabel("Ort", { exact: true }).selectOption("Anderer Ort")
+      const wrong = page.locator(".bar-why")
+      await expect(wrong).toHaveText("„Zusatz (en)“ stimmt noch nicht")
+      await expect(status(page)).toContainText("Noch nicht alles gespeichert")
+      await formular(page).getByLabel(/^Titel/).fill("Brotbackkurs am See")
+      await expect.poll(() => draftOf(site)).toEqual({ title: "Brotbackkurs am See" })
+      await wrong.click()
+      const english = formular(page).getByLabel("Zusatz (Englisch)")
+      await expect(english).toBeFocused()
+      await shot(page, "uebersetzung-zu-lang", width)
+      await english.fill("Hall")
+      await expect(wrong).toHaveCount(0)
+      await saved(page)
+      await publish(page)
+      expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ title: "Brotbackkurs am See", ort: "anderer" })
+
+      // The same inside a Section, whose stack waits while the title goes to the server.
+      await open(page, "Über die Backstube")
+      await language(page).getByRole("button", { name: "Deutsch" }).click()
+      await page.frameLocator('iframe[title="Vorschau der Seite"]').getByRole("heading", { name: "Brot vom Hafen" }).click()
+      await formular(page).getByLabel("Ort", { exact: true }).selectOption("Anderer Ort")
+      await expect(wrong).toContainText("Zusatz (en)“ stimmt noch nicht")
+      await expect(status(page)).toContainText("Noch nicht alles gespeichert")
+      await wrong.click()
+      await english.fill("Hall")
+      await expect(wrong).toHaveCount(0)
+      await saved(page)
+      await publish(page)
+      expect(await site.check()).toEqual([])
     })
 
     test("a date takes a time only when the person wants one", async ({ page, site }) => {

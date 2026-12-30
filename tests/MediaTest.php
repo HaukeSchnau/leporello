@@ -220,6 +220,32 @@ final class MediaTest extends TestCase
         $this->assertCheckIsClean();
     }
 
+    /** A Page names one file of a dead import by hand, and a set that a rollback laid aside names bytes of its own. */
+    public function testALaterImportKeepsEveryFileOfASetThatStays(): void
+    {
+        [$used, $beside, $aside, $dead] = array_map(static fn (int $n): string => "md_01JFQBDEAD000000000000000$n", [1, 2, 3, 4]);
+        foreach ([$used, $beside, $aside, $dead] as $id) {
+            mkdir("$this->site/media/$id");
+            copy(self::FIXTURES . '/foto.jpg', "$this->site/media/$id/0123456789abcdef.jpg");
+            touch("$this->site/media/$id", time() - 2 * 86400);
+        }
+        $file = "$this->site/content/termine/brotbackkurs/page.json";
+        file_put_contents($file, str_replace(self::OLD_IMAGE, $used, (string) file_get_contents($file), $count));
+        self::assertSame(1, $count);
+        foreach (['pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z' => ['system:cli', $used, $beside], 'pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y1Z' => ['system:cli', $dead], 'set-aside/cs_01JFQ8M3XK7T9V2B5N4R6W8Y2Z' => ['user:anna', $aside]] as $set => [$author, $first]) {
+            is_dir("$this->site/content/.changes/" . dirname($set)) || mkdir("$this->site/content/.changes/" . dirname($set));
+            file_put_contents("$this->site/content/.changes/$set.json", json_encode(['id' => basename($set), 'status' => 'editing', 'format' => 2, 'author' => $author, 'changes' => array_map(
+                static fn (string $id): array => ['page' => $id, 'field' => '$media', 'before' => null, 'after' => ['id' => $id]],
+                $first === $used ? [$used, $beside] : [$first],
+            )], JSON_THROW_ON_ERROR));
+        }
+
+        $this->import('film.mp4');
+
+        self::assertSame([true, true, true, false], array_map(fn (string $id): bool => is_dir("$this->site/media/$id"), [$used, $beside, $aside, $dead]));
+        self::assertSame(['cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json'], array_map(basename(...), glob("$this->site/content/.changes/pending/*.json") ?: []));
+    }
+
     public function testALaterImportTakesAwayAnEmptyFolderADayOld(): void
     {
         // Killed after the import made the folder and before it stored the file.
