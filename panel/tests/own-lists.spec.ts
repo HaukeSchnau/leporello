@@ -151,6 +151,25 @@ for (const width of [1440, 390]) {
       expect(await english(site)).toEqual({})
     })
 
+    test("an English list whose German one was emptied is not asked whether it still fits, and stays editable", async ({ page, site }) => {
+      await release(site, "Items::make('zeiten', 'Zeiten')->", "Items::make('zeiten', 'Zeiten')->perLanguage()->")
+      const before = JSON.parse(await site.read(FILE))
+      const zeiten = before.fields.inhalt[1].fields.zeiten
+      before.fields.inhalt[1].fields.zeiten = null
+      await site.write(FILE, JSON.stringify({ ...before, translations: { en: { [LIST]: { value: zeiten, source: "0000000000000000" } } } }))
+      await open(page, site)
+      await language(page, "Englisch").click()
+      await days(page).last().click()
+      const list = formular(page).getByRole("group", { name: "Zeiten", exact: true })
+      await expect(list).toContainText("Die deutsche Liste ist leer.")
+      await expect(list.getByRole("button", { name: "Liste passt noch" })).toHaveCount(0)
+      await shot(page, "own-list-alone", width)
+      await list.getByRole("group", { name: "Eintrag 1", exact: true }).getByLabel("Tage").fill("Weekdays")
+      await publish(page)
+      expect((await english(site))[LIST]?.value.map(({ fields }) => fields.tage)).toEqual(["Weekdays", "So"])
+      expect(await site.check()).toEqual([])
+    })
+
     test("a person reviews the English list an Assistant proposes, entry by entry", async ({ page, site }) => {
       await release(site, "Items::make('zeiten', 'Zeiten')->", "Items::make('zeiten', 'Zeiten')->perLanguage()->")
       const value = [{ fields: { tage: "Saturdays", zeit: "8–12" } }, { id: MO_FR, fields: { tage: "Mon–Fri", zeit: "7–18" } }]

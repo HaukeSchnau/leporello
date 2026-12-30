@@ -598,6 +598,9 @@ export const standsAsTyped = (opened: Draft, unsaved: Unsaved): boolean =>
     return says === said && (!says || same(key, unsaved.saved[key], key in opened.saved ? opened.saved[key] : kept?.after))
   })
 
+/** What the server holds at a key: its set's value, else the live one. */
+export const onServer = (draft: Draft, key: string): unknown => (key in draft.saved ? draft.saved[key] : draft.before[key])
+
 const NEVER = Symbol("never held")
 
 /**
@@ -607,7 +610,7 @@ const NEVER = Symbol("never held")
  * as it is now, since nobody knows whether the server took it.
  */
 export const request = (draft: Draft, isValid: (key: string, value: unknown) => boolean, onTheirWay: ReadonlyArray<Sent> = []): Request | null => {
-  const held = (key: string) => (key in draft.saved ? draft.saved[key] : draft.before[key])
+  const held = (key: string) => onServer(draft, key)
   const unheard = new Set(onTheirWay.map(keyOf))
   // A key that is back at its `before` asks for nothing, so it always goes out: that is how a change leaves the draft of a file.
   const sendable = (key: string) => isValid(key, meant(draft, key)) || equal(draft.values[key], draft.before[key])

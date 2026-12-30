@@ -306,10 +306,12 @@ function OwnList({ field, path, lang, controller }: TranslatedProps<Dump.ListFie
           <TranslationInput field={field} lang={lang} path={path} controller={controller} />
           {state === "stale" && (
             <p className="ue-stale">
-              Die deutsche Liste hat sich geändert.{" "}
-              <button className="chipbtn" type="button" onClick={() => controller.confirmTranslation(at)}>
-                Liste passt noch
-              </button>
+              {german.length === 0 ? "Die deutsche Liste ist leer." : "Die deutsche Liste hat sich geändert."}{" "}
+              {german.length > 0 && (
+                <button className="chipbtn" type="button" onClick={() => controller.confirmTranslation(at)}>
+                  Liste passt noch
+                </button>
+              )}
             </p>
           )}
           {absent.length > 0 && (
