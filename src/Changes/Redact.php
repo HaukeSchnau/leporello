@@ -127,9 +127,10 @@ final readonly class Redact
 
             $seqs = array_keys($rewritten);
             $purged = array_map(static fn (string $file) => "media/$record/$file", $purge);
+            $places = $this->lastPlaces($rewritten);
             $changeSet = ChangeSet::redaction(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), [
                 'page' => $record, 'field' => $field, 'reason' => $reason, 'seqs' => $seqs, 'purged' => $purged,
-            ], $this->by);
+            ] + ($places === [] ? [] : ['places' => $places]), $this->by);
             $seq = $this->log->head() + 1;
             if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
                 throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
@@ -167,6 +168,28 @@ final readonly class Redact
         }
 
         return $answer;
+    }
+
+    /**
+     * Where the files were last that the entries about to be rewritten put on a Page. Without it, a photo that only an
+     * erased Page had would look like one that never was on any, which is everybody's (Users\Access).
+     *
+     * @param array<int, \stdClass> $rewritten
+     * @return array<string, list<string>>
+     */
+    private function lastPlaces(array $rewritten): array
+    {
+        $history = new History($this->site, $this->publish);
+        $places = [];
+        foreach (Ids::isMedia($this->record) ? [] : array_keys($rewritten) as $seq) {
+            foreach ($this->log->changeSet($seq)->changes ?? [] as $change) {
+                foreach (array_filter(Mentions::in([$change->before, $change->after]), Ids::isMedia(...)) as $file) {
+                    $places[$file] ??= $history->lastPlaces($file);
+                }
+            }
+        }
+
+        return array_filter($places, is_array(...));
     }
 
     /**

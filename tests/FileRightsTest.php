@@ -45,6 +45,8 @@ final class FileRightsTest extends TestCase
         'only in what a colleague planned' => ['planned', self::NOTHING, 'library'],
         'on no Page, last on a hidden one' => ['takenOffAHiddenPage', self::NOTHING, 'library'],
         'on no Page, last on one that is deleted' => ['leftByADeletedPage', self::NOTHING, 'library'],
+        'on no Page, last on one that is erased' => ['leftByAnErasedPage', self::NOTHING, 'library'],
+        'on no Page, once on an entry, last in a Field that is erased' => ['leftByAnErasedField', self::NOTHING, 'library'],
         'on no Page yet, sent by her' => ['sentByHer', self::HERS, 'library'],
         'on no Page yet, sent by a colleague' => ['sentByAColleague', self::HERS, 'library'],
         'put there by hand' => ['putThereByHand', self::NOTHING, 'library'],
@@ -53,6 +55,7 @@ final class FileRightsTest extends TestCase
         'deleted, last on an entry' => ['deletedFromAnEntry', self::HERS, 'trash'],
         'deleted, never on a Page' => ['deletedUnused', self::HERS, 'trash'],
         'deleted together with a hidden Page' => ['deletedWithAHiddenPage', self::NOTHING, 'trash'],
+        'deleted together with a hidden Page that is erased' => ['deletedWithAnErasedPage', self::NOTHING, 'trash'],
         'deleted, last on a hidden Page' => ['deletedAfterAHiddenPage', self::NOTHING, 'trash'],
     ];
 
@@ -227,6 +230,31 @@ final class FileRightsTest extends TestCase
     private function sentByAColleague(): void
     {
         $this->made('editor');
+    }
+
+    private function leftByAnErasedPage(): void
+    {
+        $this->leftByADeletedPage();
+        $this->erases(self::SECRET, '$page');
+    }
+
+    private function leftByAnErasedField(): void
+    {
+        $this->movedToAHiddenPage();
+        $this->publishes('editor', self::SECRET, ['bild' => self::KURS_PHOTO]);
+        $this->erases(self::SECRET, 'bild');
+    }
+
+    private function deletedWithAnErasedPage(): void
+    {
+        $this->deletedWithAHiddenPage();
+        $this->erases(self::SECRET, '$page');
+    }
+
+    private function erases(string $record, string $field): void
+    {
+        [$exitCode, $stdout, $stderr] = $this->leporello(['redact', $record, $field, 'Löschantrag']);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
     }
 
     private function putThereByHand(): void

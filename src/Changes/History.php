@@ -363,7 +363,6 @@ final class History
                 $index['authors'][$person][] = $seq;
             }
         }
-        $pages = array_values(array_unique(array_filter(array_column($set->changes, 'page'), static fn (string $record): bool => !Ids::isMedia($record))));
         $on = [];
         foreach ($set->changes as $change) {
             foreach (Ids::isMedia($change->page) ? [] : array_filter(Mentions::in([$change->before, $change->after]), Ids::isMedia(...)) as $file) {
@@ -371,9 +370,6 @@ final class History
             }
             if ($change->field === '$media' && $change->before === null && $set->reverts() === null) {
                 $index['places'][$change->page] ??= [];
-            } elseif ($change->field === '$media' && $change->after === null) {
-                // It went with all of them, also where an erased Page no longer says that it had the file.
-                $on[$change->page] = ($on[$change->page] ?? []) + array_combine($pages, $pages);
             }
             if (($index['records'][$change->page][count($index['records'][$change->page] ?? []) - 1] ?? null) !== $seq) {
                 $index['records'][$change->page][] = $seq;
@@ -385,7 +381,7 @@ final class History
                 }
             }
         }
-        $index['places'] = array_map(array_values(...), array_filter($on)) + $index['places'];
+        $index['places'] = $set->erasedPlaces() + array_map(array_values(...), $on) + $index['places'];
 
         return $index;
     }

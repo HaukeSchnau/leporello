@@ -240,7 +240,7 @@ final readonly class ChangeSet
      * The record that a `redact` ran, by $by. It changes no Field: it goes to the log so that
      * history says what was rewritten and why, and so that a copy of the log learns which entries changed.
      *
-     * @param array{page: string, field: string, reason: string, seqs: list<int>, purged: list<string>} $redaction
+     * @param array{page: string, field: string, reason: string, seqs: list<int>, purged: list<string>, places?: array<string, list<string>>} $redaction
      */
     public static function redaction(string $id, int $format, array $redaction, string $by = 'system:cli'): self
     {
@@ -253,6 +253,17 @@ final readonly class ChangeSet
         $page = $this->redaction->page ?? null;
 
         return is_string($page) && in_array($this->redaction->field ?? null, ['$page', '$media'], true) ? $page : null;
+    }
+
+    /** @return array<string, list<string>> the Pages each file was on last that a redaction took a mention of from the log, by the file's ID */
+    public function erasedPlaces(): array
+    {
+        $places = [];
+        foreach ((array) ($this->redaction->places ?? []) as $file => $pages) {
+            $places[(string) $file] = array_values(array_filter((array) $pages, is_string(...)));
+        }
+
+        return $places;
     }
 
     /** The format a content format step goes to, or null for any other set. */
